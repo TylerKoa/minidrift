@@ -11,11 +11,11 @@ import { clamp, approach, damp, wrapAngle } from './noise.js';
 
 export const CAR = {
   wheelBase: 1.08,
-  topSpeed: 31.5,
+  topSpeed: 33,
   offTop: 18,
-  reverseTop: 7,
-  accel: 14.5,
-  brake: 20,
+  reverseTop: 8,
+  accel: 24, // punchy kart-style launch
+  brake: 22,
   steerMax: 0.62,
   maxLat: 13,
   gripRoad: 7.2,
@@ -26,7 +26,26 @@ export const CAR = {
   driftThrottleAngle: 0.22, // extra angle with full throttle
   driftAngleRate: 3.0, // how fast the nose swings toward the target angle
   driftKeep: 0.5, // share of lost sideways speed turned back into forward speed
+  // drift turbo: hold a drift to charge it, let go to fire it
+  chargeLevels: [0.55, 1.35, 2.4], // seconds of good drifting for blue / orange / purple
+  boostTime: [0, 0.75, 1.25, 1.85],
+  boostTop: 11, // extra top speed while boosting (m/s)
+  boostAccel: 28,
+  hop: 3.4, // little hop when a drift starts on the button
+  gravity: 24,
 };
+
+// boost flavors: drift levels 1-3, plus trick landings, boost pads and rocket starts
+export const BOOST_COLORS = {
+  1: { core: '#E9F6FF', flame: '#4FA8FF' },
+  2: { core: '#FFF3C4', flame: '#FF8A2A' },
+  3: { core: '#FFE6FF', flame: '#D45BFF' },
+  trick: { core: '#FFF3C4', flame: '#FF7A2A' },
+  pad: { core: '#FFF3C4', flame: '#FF6A1A' },
+  start: { core: '#FFF3C4', flame: '#FF8A2A' },
+};
+
+const TRICKS = ['flip', 'roll', 'spin'];
 
 function spring(state, target, k, c, dt) {
   state.v += (k * (target - state.x) - c * state.v) * dt;
@@ -35,11 +54,17 @@ function spring(state, target, k, c, dt) {
 }
 
 export class Car {
-  constructor(gltfRoot) {
+  // opts.lights: give this car a real headlight (only the player, lights are expensive)
+  constructor(gltfRoot, opts = {}) {
     this.root = new THREE.Group();
+    // spin pivots around the middle of the car (tricks); tilt follows the ground
+    this.spin = new THREE.Group();
+    this.spin.position.y = 0.45;
     this.tilt = new THREE.Group();
+    this.tilt.position.y = -0.45;
     this.lean = new THREE.Group();
-    this.root.add(this.tilt);
+    this.root.add(this.spin);
+    this.spin.add(this.tilt);
     this.tilt.add(this.lean);
     this.wheels = [];
     this.mats = { paint: [], head: [], tail: [] };
@@ -55,10 +80,14 @@ export class Car {
     });
 
     // headlights (intensity 0 by day; never removed so shaders don't recompile)
-    this.headlight = new THREE.SpotLight('#FFE9C4', 0, 42, 0.7, 0.6, 1.1);
-    this.headlight.position.set(0, 0.45, 0.9);
-    this.headlight.target.position.set(0, -0.6, 12);
-    this.root.add(this.headlight, this.headlight.target);
+    this.headlight = null;
+    if (opts.lights !== false) {
+      this.headlight = new THREE.SpotLight('#FFE9C4', 0, 42, 0.7, 0.6, 1.1);
+      this.headlight.position.set(0, 0.45, 0.9);
+      this.headlight.target.position.set(0, -0.6, 12);
+      this.root.add(this.headlight, this.headlight.target);
+    }
+    this._buildFlames();
 
     // state
     this.x = 0;
@@ -96,6 +125,62 @@ export class Car {
     this.airborne = false;
     this.q = {};
     this._q2 = {};
+    // kart bits
+    this.perf = { top: 1, accel: 1 }; // per-car tuning (bots)
+    this.boost = 0; // seconds of boost left
+    this.boostKind = 2;
+    this.boostMax = 1;
+    this.charge = 0; // seconds of good drifting this drift
+    this.chargeLevel = 0;
+    this.hbPrev = false;
+    this.airTime = 0;
+    this.jumpAir = false; // launched hard enough to trick
+    this.rampT = 0;
+    this.trick = null; // { kind, t, dur }
+    this.tricks = 0; // tricks done this jump
+    this.trickAngle = { x: 0, y: 0, z: 0 };
+    this.mud = 0;
+    this.padCool = 0;
+    this.botCharge = 0; // bots fake a drift charge (for sparks)
+    this.events = [];
+  }
+
+  _buildFlames() {
+    // two exhaust flames: an outer colored cone and a hot inner core, additive so bloom catches them
+    const geo = new THREE.ConeGeometry(0.11, 1, 7, 1, true).translate(0, -0.5, 0).rotateX(-Math.PI / 2);
+    const mk = (color, opacity) =>
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+    this.flameMat = mk('#FF8A2A', 0.9);
+    this.flameCoreMat = mk('#FFF3C4', 1);
+    this.flames = [];
+    for (const x of [-0.26, 0.26]) {
+      const outer = new THREE.Mesh(geo, this.flameMat);
+      const core = new THREE.Mesh(geo, this.flameCoreMat);
+      core.scale.set(0.5, 0.5, 0.6);
+      outer.add(core);
+      outer.position.set(x, 0.27, -0.92);
+      outer.visible = false;
+      outer.renderOrder = 3;
+      outer.castShadow = false;
+      core.castShadow = false;
+      this.lean.add(outer);
+      this.flames.push(outer);
+    }
+    this.flameLen = 0;
+  }
+
+  // fire a boost; kind: 1-3 drift levels, 'trick', 'pad', 'start'
+  fireBoost(kind, seconds) {
+    const t = seconds ?? CAR.boostTime[kind] ?? 1;
+    if (this.boost < t) {
+      this.boost = t;
+      this.boostMax = t;
+    } else this.boost += t * 0.35;
+    this.boostKind = kind;
+    const c = BOOST_COLORS[kind] || BOOST_COLORS[2];
+    this.flameMat.color.set(c.flame);
+    this.flameCoreMat.color.set(c.core);
+    this.events.push({ type: 'boost', kind, seconds: t });
   }
 
   _setupModel(src) {
@@ -231,12 +316,29 @@ export class Car {
     this.phiDot = 0;
     this.y = -1e9; // snaps to ground on next step
     this.lastG = null;
+    this.boost = 0;
+    this.charge = 0;
+    this.chargeLevel = 0;
+    this.trick = null;
+    this.tricks = 0;
+    this.jumpAir = false;
+    this.airTime = 0;
   }
 
   step(dt, inp, world) {
     const terrain = world.terrain;
     const q = world.road.query(this.x, this.z, this.q);
-    this.offroad = q.dist > ROAD.halfWidth + 0.7;
+    // surface: worlds can supply their own (race tracks: width, mud); endless uses the road width
+    if (world.surface) {
+      const sf = world.surface(this.x, this.z, q);
+      this.offroad = sf.offroad;
+      this.mud = sf.mud;
+    } else {
+      this.offroad = q.dist > ROAD.halfWidth + 0.7;
+      this.mud = 0;
+    }
+    const boosting = this.boost > 0;
+    if (this.padCool > 0) this.padCool -= dt;
 
     // steering input smoothing (faster return to center)
     const st = inp.steer;
@@ -251,7 +353,10 @@ export class Car {
     const driftAngle = speed > 1 ? -Math.atan2(vL, Math.max(0.5, Math.abs(vF))) : 0;
     this.driftAngle = driftAngle;
 
-    const topSpeed = this.offroad ? CAR.offTop : CAR.topSpeed;
+    const baseTop = CAR.topSpeed * this.perf.top;
+    let topSpeed = this.offroad ? Math.min(baseTop, CAR.offTop) : baseTop;
+    if (this.mud > 0) topSpeed *= 1 - 0.42 * this.mud;
+    if (boosting) topSpeed = baseTop + CAR.boostTop; // boosts shrug off grass and mud
     const steerAngle = (this.steer * CAR.steerMax) / (1 + speed * 0.05);
     let wGrip = (vF * Math.tan(steerAngle)) / CAR.wheelBase;
     const demand = Math.abs(wGrip) * speed;
@@ -260,17 +365,40 @@ export class Car {
 
     // drift state machine: handbrake + steer starts one; so does throwing it into a corner
     // (full steer held for a moment at speed with throttle or a brake stab)
+    const hbEdge = inp.handbrake && !this.hbPrev;
+    const hbRelease = !inp.handbrake && this.hbPrev;
+    this.hbPrev = inp.handbrake;
     if (Math.abs(this.steer) > 0.85 && (inp.throttle > 0.5 || inp.brake > 0.3)) this.hardSteer += dt;
     else this.hardSteer = 0;
+    const wasDrifting = this.drifting;
     if (!this.drifting) {
-      if (inp.handbrake && speed > 6 && vF > 0 && Math.abs(this.steer) > 0.15) this._startDrift(1);
-      else if (vF > 12.5 && this.hardSteer > 0.24 && demand > CAR.maxLat * 1.2) this._startDrift(0.6);
+      if (inp.handbrake && speed > 6 && vF > 0 && Math.abs(this.steer) > 0.15 && !this.airborne) {
+        this._startDrift(1);
+        if (hbEdge || this.y <= this.lastG + 0.02) this.vy = Math.max(this.vy, CAR.hop);
+      } else if (vF > 12.5 && this.hardSteer > 0.24 && demand > CAR.maxLat * 1.2) this._startDrift(0.6);
     } else {
-      if (speed < 4 || vF < 0.5) this.drifting = false;
-      else if (Math.abs(driftAngle) < 0.1 && !inp.handbrake) {
+      if (speed < 4 || vF < 0.5) {
+        this.drifting = false;
+        this.charge = 0;
+      } else if (hbRelease && this.chargeLevel > 0) {
+        // let go of the drift button with a charged drift: straighten up and fire the turbo
+        this.drifting = false;
+      } else if (Math.abs(driftAngle) < 0.1 && !inp.handbrake) {
         this.calm += dt;
         if (this.calm > 0.45) this.drifting = false;
       } else this.calm = 0;
+    }
+    // drift turbo charge: builds while sliding at a decent angle, fires when the drift ends
+    if (this.drifting) {
+      if (Math.abs(driftAngle) > 0.16 && speed > 7 && !this.airborne) this.charge += dt * (0.75 + Math.min(Math.abs(driftAngle), 0.9) * 0.6);
+      let lvl = 0;
+      for (let i = 0; i < CAR.chargeLevels.length; i++) if (this.charge >= CAR.chargeLevels[i]) lvl = i + 1;
+      if (lvl > this.chargeLevel) this.events.push({ type: 'charge', level: lvl });
+      this.chargeLevel = lvl;
+    } else if (wasDrifting || this.chargeLevel) {
+      if (this.chargeLevel > 0 && speed > 4) this.fireBoost(this.chargeLevel);
+      this.charge = 0;
+      this.chargeLevel = 0;
     }
 
     const thrIn = inp.throttle;
@@ -278,7 +406,9 @@ export class Car {
     // grip blending
     let gripT = this.offroad ? CAR.gripOff : CAR.gripRoad;
     if (this.drifting) gripT = inp.handbrake ? CAR.gripHandbrake : CAR.gripDrift * (this.offroad ? 0.8 : 1);
+    if (boosting && !this.drifting) gripT *= 1.25;
     gripT *= this.surfaceGrip; // weather: rain and snow make everything slipperier
+    if (this.mud > 0) gripT *= 1 - 0.3 * this.mud;
     this.grip = this.grip > gripT ? damp(this.grip, gripT, 14, dt) : damp(this.grip, gripT, this.drifting ? 3 : 2.4, dt);
 
     // yaw
@@ -300,18 +430,22 @@ export class Car {
     let aF = 0;
     if (thr > 0 && vF < topSpeed) {
       const r = Math.max(0, vF) / topSpeed;
-      aF += CAR.accel * thr * (1 - r * r * 0.8) * (this.drifting ? 1.08 : 1);
+      aF += CAR.accel * this.perf.accel * thr * (1 - r * r * 0.82) * (this.drifting ? 1.08 : 1);
+    }
+    if (boosting) {
+      this.boost = Math.max(0, this.boost - dt);
+      if (vF < topSpeed) aF += CAR.boostAccel * Math.min(1, this.boost / 0.25 + 0.3);
     }
     if (brk > 0) {
       if (vF > 0.6) aF -= CAR.brake * brk;
-      else if (vF > -CAR.reverseTop) aF -= 7 * brk;
+      else if (vF > -CAR.reverseTop) aF -= 9 * brk;
     }
-    if (inp.handbrake) aF -= Math.sign(vF) * (this.drifting ? 3.2 : 9);
-    aF -= Math.sign(vF) * (0.35 + 0.0016 * vF * vF + (this.offroad ? 1.6 : 0));
-    if (vF > topSpeed) aF -= (vF - topSpeed) * 1.5;
-    aF -= 9.8 * this.slopeF * 0.75;
+    if (inp.handbrake) aF -= Math.sign(vF) * (this.drifting ? 2.6 : 9);
+    aF -= Math.sign(vF) * (0.35 + 0.0016 * vF * vF + (this.offroad && !boosting ? 1.6 : 0) + this.mud * 4);
+    if (vF > topSpeed) aF -= (vF - topSpeed) * (boosting ? 1.5 : 1.1);
+    if (!this.airborne) aF -= 9.8 * this.slopeF * 0.75;
     const vFn = vF + aF * dt;
-    if (thr === 0 && Math.sign(vFn) !== Math.sign(vF) && Math.abs(vF) < 1.2) vF = 0;
+    if (thr === 0 && !boosting && Math.sign(vFn) !== Math.sign(vF) && Math.abs(vF) < 1.2) vF = 0;
     else vF = vFn;
 
     // lateral grip (part of the lost sideways speed is kept as forward speed while drifting)
@@ -330,7 +464,8 @@ export class Car {
     else this.phiDot = damp(this.phiDot, 0, 18, dt);
     this.phiPrev = phi;
 
-    this.yaw = wrapAngle(this.yaw + this.w * dt);
+    // less steering authority in the air
+    this.yaw = wrapAngle(this.yaw + this.w * dt * (this.airborne && this.jumpAir ? 0.45 : 1));
     this.x += this.vx * dt;
     this.z += this.vz * dt;
 
@@ -345,25 +480,55 @@ export class Car {
     this.braking = brk > 0 && vF > 0.5;
     this.throttle = thr;
 
-    // vertical: follow the ground, allow tiny hops over crests
+    // vertical: follow the ground, small hops over crests, real launches off ramps
     world.road.query(this.x, this.z, q);
     const g = terrain.ground(this.x, this.z, q);
+    if (terrain.onRamp) this.rampT = 0.18;
+    else this.rampT = Math.max(0, this.rampT - dt);
     if (this.lastG === null || this.y < -1e8) {
       this.y = g;
       this.vy = 0;
       this.lastG = g;
     }
-    this.vy -= 24 * dt;
+    this.vy -= CAR.gravity * dt;
     this.y += this.vy * dt;
     if (this.y <= g) {
-      this.vyG = damp(this.vyG, clamp((g - this.lastG) / dt, -8, 8), 14, dt);
+      if (this.airborne && this.jumpAir) this._land();
+      this.vyG = damp(this.vyG, clamp((g - this.lastG) / dt, -14, 14), 14, dt);
       this.y = g;
-      this.vy = Math.min(this.vyG, 3.5);
+      this.vy = Math.min(this.vyG, this.rampT > 0 ? 14 : 3.5);
       this.airborne = false;
+      this.airTime = 0;
+      if (this.vy > 5) this.jumpAir = true; // launching off a ramp
+      else if (this.rampT <= 0) this.jumpAir = false;
     } else {
       this.airborne = this.y > g + 0.05;
+      if (this.airborne) this.airTime += dt;
+      // tricks: tap the drift button in the air
+      if (this.jumpAir && hbEdge && this.y > g + 0.3 && (!this.trick || this.trick.t > this.trick.dur * 0.6)) {
+        const kind = Math.abs(inp.steer) > 0.3 ? 'roll' : TRICKS[(this.tricks + (Math.random() * 3) | 0) % 3];
+        this.trick = { kind, t: 0, dur: 0.42, dir: inp.steer > 0.3 ? 1 : inp.steer < -0.3 ? -1 : Math.random() < 0.5 ? 1 : -1, base: this.trick ? this._trickTotal() : { x: 0, y: 0, z: 0 } };
+        this.tricks++;
+        this.events.push({ type: 'trick', kind, count: this.tricks });
+      }
     }
+    if (this.trick) this.trick.t += dt;
     this.lastG = g;
+  }
+
+  _trickTotal() {
+    const a = this.trickAngle;
+    return { x: a.x, y: a.y, z: a.z };
+  }
+
+  _land() {
+    if (this.tricks > 0) {
+      this.fireBoost('trick', 0.7 + 0.35 * Math.min(this.tricks, 3));
+      this.events.push({ type: 'land', tricks: this.tricks });
+    }
+    this.tricks = 0;
+    this.trick = null;
+    this.jumpAir = false;
   }
 
   _startDrift(kick) {
@@ -401,6 +566,24 @@ export class Car {
     this.slopeF = Math.sin(this.pitch);
     this.tilt.rotation.set(-this.pitch, 0, this.roll, 'YXZ');
 
+    // tricks: a quick flip / barrel roll / flat spin around the middle of the car
+    const ta = this.trickAngle;
+    if (this.trick) {
+      const tr = this.trick;
+      const f = clamp(tr.t / tr.dur, 0, 1);
+      const e = 1 - Math.pow(1 - f, 3);
+      const full = Math.PI * 2 * e * tr.dir;
+      ta.x = tr.kind === 'flip' ? -Math.abs(full) : 0;
+      ta.z = tr.kind === 'roll' ? full : 0;
+      ta.y = tr.kind === 'spin' ? full : 0;
+    } else {
+      ta.x = damp(ta.x, 0, 20, dt);
+      ta.y = damp(ta.y, 0, 20, dt);
+      ta.z = damp(ta.z, 0, 20, dt);
+      if (Math.abs(ta.x) > 0.5 || Math.abs(ta.y) > 0.5 || Math.abs(ta.z) > 0.5) ta.x = ta.y = ta.z = 0;
+    }
+    this.spin.rotation.set(ta.x, ta.y, ta.z);
+
     // bouncy toy suspension
     const lp = spring(this.leanP, clamp(this.aLong * 0.0065, -0.07, 0.07), 140, 10, dt);
     const lr = spring(this.leanR, clamp(this.aLat * 0.0105, -0.1, 0.1), 140, 10, dt);
@@ -419,7 +602,19 @@ export class Car {
     const brake = this.braking ? 1 : 0;
     for (const m of this.mats.tail) m.emissiveIntensity = damp(m.emissiveIntensity, 0.5 + night * 1.2 + brake * 2.5, 16, dt);
     for (const m of this.mats.head) m.emissiveIntensity = 0.18 + night * 3.2;
-    this.headlight.intensity = night * 70;
+    if (this.headlight) this.headlight.intensity = night * 70;
+
+    // exhaust flames while boosting
+    const want = this.boost > 0 ? 0.55 + 0.75 * Math.min(1, this.boost / Math.max(0.3, this.boostMax * 0.5)) : 0;
+    this.flameLen = damp(this.flameLen, want, want > this.flameLen ? 30 : 10, dt);
+    const on = this.flameLen > 0.03;
+    for (const f of this.flames) {
+      f.visible = on;
+      if (!on) continue;
+      const flick = 0.8 + Math.random() * 0.4;
+      const w = 0.8 + this.flameLen * 0.9;
+      f.scale.set(w, w, this.flameLen * flick * 1.15);
+    }
   }
 
   rearWheelWorld(out, i) {

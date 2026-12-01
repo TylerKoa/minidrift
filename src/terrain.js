@@ -67,10 +67,29 @@ export class Terrain {
     return h;
   }
 
+  // height of a jump ramp at a road query (0 if none)
+  rampHeight(q) {
+    const R = this.road.ramps;
+    for (let k = R.length - 1; k >= 0; k--) {
+      const r = R[k];
+      if (r.i > q.index + 1) continue;
+      const along = (q.index - r.i) * ROAD.step;
+      if (along < -2) break;
+      if (along < 0 || along > r.len || Math.abs(q.lateral - r.lat) > r.hw) continue;
+      return (r.h * along) / r.len;
+    }
+    return 0;
+  }
+
   // Ground height under the car. q is a fresh road.query() result for (x,z).
   ground(x, z, q) {
     const hw = ROAD.halfWidth;
-    if (q && q.dist < hw + 0.15) return this.hLow(x, z) + ROAD.lift;
+    this.onRamp = false;
+    if (q && q.dist < hw + 0.15) {
+      const r = this.road.ramps.length ? this.rampHeight(q) : 0;
+      if (r > 0) this.onRamp = true;
+      return this.hLow(x, z) + ROAD.lift + r;
+    }
     if (q && q.dist < hw + ROAD.shoulder) {
       const t = (q.dist - hw) / ROAD.shoulder;
       return this.hLow(x, z) + ROAD.lift * (1 - t) * 0.8 + 0.02 * t;

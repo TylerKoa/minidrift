@@ -3,6 +3,14 @@
 import { PAINTS, VIBES } from './config.js';
 import { tierFor } from './score.js';
 import { WEATHERS } from './weather.js';
+import { TRACKS, DIFFICULTIES } from './tracks.js';
+import { ordinal, fmtTime } from './race.js';
+
+const TRACK_ICONS = {
+  woods: 'linear-gradient(135deg, #5B9446 0 55%, #A07A52 55% 100%)',
+  gp: 'repeating-linear-gradient(90deg, #E0413F 0 6px, #F4F1EA 6px 12px)',
+  city: 'linear-gradient(180deg, #9FB7CF 0 40%, #F2D3A2 40% 70%, #3E414D 70% 100%)',
+};
 
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => Math.floor(n).toLocaleString('en-US');
@@ -70,6 +78,43 @@ export class UI {
     $('#btn-start').addEventListener('click', () => h.onStart());
     $('#btn-resume').addEventListener('click', () => h.onResume());
     $('#btn-newroad').addEventListener('click', () => h.onNewRoad());
+    $('#btn-restart').addEventListener('click', () => h.onRestart());
+    $('#btn-menu').addEventListener('click', () => h.onMenu());
+    $('#btn-again').addEventListener('click', () => h.onRestart());
+    $('#btn-next').addEventListener('click', () => h.onNextTrack());
+    $('#btn-res-menu').addEventListener('click', () => h.onMenu());
+    $('#mode-tabs').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => h.onMode(b.dataset.v)));
+    for (const t of TRACKS) {
+      const b = document.createElement('button');
+      b.className = 'track-btn';
+      b.dataset.v = t.key;
+      b.innerHTML = `<span class="ic"></span><span><span class="tn"></span><span class="tb"></span></span>`;
+      b.querySelector('.ic').style.background = TRACK_ICONS[t.key] || '#ccc';
+      b.querySelector('.tn').textContent = t.name;
+      b.querySelector('.tb').textContent = t.blurb;
+      b.addEventListener('click', () => h.onTrack(t.key));
+      $('#track-list').appendChild(b);
+    }
+    for (const d of DIFFICULTIES) {
+      const b = document.createElement('button');
+      b.textContent = d.name;
+      b.dataset.v = d.key;
+      b.addEventListener('click', () => h.onDifficulty(d.key));
+      $('#seg-diff').appendChild(b);
+    }
+    this.race = {
+      track: $('#race-track'),
+      lap: $('#race-lap'),
+      time: $('#race-time'),
+      bestLap: $('#race-bestlap'),
+      place: $('#place'),
+      placeOf: $('#place-of'),
+      placeCard: $('#place-card'),
+      standings: $('#standings'),
+      countdown: $('#countdown'),
+      banner: $('#banner'),
+      turbo: $('#turbo'),
+    };
     const seg = (id, fn) =>
       $(id).querySelectorAll('button').forEach((b) => b.addEventListener('click', () => fn(b.dataset.v)));
     seg('#seg-cycle', (v) => h.onCycle(v === 'on'));
@@ -113,8 +158,130 @@ export class UI {
     mark('#seg-cycle button', s.autoCycle ? 'on' : 'off');
     mark('#seg-cam button', s.camera);
     mark('#seg-tilt button', s.tilt);
+    mark('#mode-tabs button', s.mode);
+    mark('#track-list .track-btn', s.track);
+    mark('#seg-diff button', s.difficulty);
     $('#vol-music').value = s.musicVol;
     $('#vol-sfx').value = s.sfxVol;
+    const race = s.mode === 'race';
+    document.body.classList.toggle('title-race', race);
+    $('#btn-start').textContent = race ? 'start race' : 'start driving';
+    $('#title-tag').textContent = race ? 'tiny kart racing, big turbos' : 'a tiny, chill, endless drive';
+    $('#title-foot').textContent = race
+      ? 'hold space to drift, let go to boost. tap space off a jump to trick.'
+      : document.body.classList.contains('touch-mode')
+        ? 'tap start. arrows steer, hold drift to slide, let go to boost. gas is automatic.'
+        : 'gamepad works too. new road every time.';
+  }
+
+  setBest(text) {
+    $('#race-best').textContent = text;
+  }
+
+  // which HUD to show while driving
+  setMode(mode) {
+    document.body.classList.toggle('mode-race', mode === 'race');
+  }
+
+  // ---- race HUD -----------------------------------------------------------------------
+
+  updateRace(d) {
+    const e = this.race;
+    const L = this._last;
+    const set = (key, el, text) => {
+      if (L[key] !== text) {
+        el.textContent = text;
+        L[key] = text;
+      }
+    };
+    set('rtrack', e.track, d.track);
+    set('rlap', e.lap, `lap ${Math.max(1, Math.min(d.lap, d.laps))}/${d.laps}`);
+    set('rtime', e.time, fmtTime(d.time));
+    set('rbest', e.bestLap, `best lap ${isFinite(d.bestLap) ? fmtTime(d.bestLap) : '--'}`);
+    const pl = ordinal(d.place);
+    if (L.rplace !== pl) {
+      e.place.textContent = pl;
+      e.placeCard.classList.remove('bump');
+      void e.placeCard.offsetWidth;
+      e.placeCard.classList.add('bump');
+      L.rplace = pl;
+    }
+    set('rof', e.placeOf, `/ ${d.count}`);
+    const sig = d.standings.map((r) => `${r.name}${r.finished ? '!' : ''}`).join(',');
+    if (L.rstand !== sig) {
+      L.rstand = sig;
+      e.standings.innerHTML = '';
+      d.standings.forEach((r, k) => {
+        const li = document.createElement('li');
+        if (r.isPlayer) li.classList.add('me');
+        if (r.finished) li.classList.add('done');
+        li.innerHTML = `<span class="n">${k + 1}</span><span class="d"></span><span class="nm"></span>`;
+        li.querySelector('.d').style.background = r.paint;
+        li.querySelector('.nm').textContent = r.name;
+        e.standings.appendChild(li);
+      });
+    }
+  }
+
+  // drift-turbo meter: level 0-3, or boosting
+  turbo(level, boosting) {
+    const k = boosting ? 'boost' : String(level);
+    if (this._last.turbo === k) return;
+    this._last.turbo = k;
+    const t = this.race.turbo;
+    t.className = 'turbo';
+    if (boosting) t.classList.add('on', 'boosting');
+    else if (level > 0) t.classList.add('on', `l${level}`);
+  }
+
+  countdown(text, go = false) {
+    const c = this.race.countdown;
+    c.textContent = text;
+    c.classList.remove('on', 'go');
+    void c.offsetWidth;
+    c.classList.add('on');
+    if (go) c.classList.add('go');
+  }
+
+  banner(text, warn = false, seconds = 1.6) {
+    const b = this.race.banner;
+    if (text === null) {
+      b.classList.remove('on', 'warn');
+      this._bannerText = null;
+      return;
+    }
+    if (this._bannerText !== text) {
+      b.textContent = text;
+      this._bannerText = text;
+    }
+    b.classList.add('on');
+    b.classList.toggle('warn', warn);
+    clearTimeout(this._bannerT);
+    if (seconds > 0) this._bannerT = setTimeout(() => this.banner(null), seconds * 1000);
+  }
+
+  showResults(r) {
+    $('#res-title').textContent = r.title;
+    $('#res-sub').textContent = r.sub;
+    $('#res-note').textContent = r.note || '';
+    const body = $('#res-body');
+    body.innerHTML = '';
+    for (const row of r.rows) {
+      const tr = document.createElement('tr');
+      if (row.isPlayer) tr.classList.add('me');
+      tr.innerHTML = `<td>${row.place}</td><td><span class="d"></span><span class="nm"></span></td><td class="t"></td><td class="b"></td>`;
+      tr.querySelector('.d').style.background = row.paint;
+      tr.querySelector('.nm').textContent = row.name;
+      tr.querySelector('.t').textContent = row.time;
+      if (row.estimated) tr.querySelector('.t').classList.add('est');
+      tr.querySelector('.b').textContent = row.best;
+      body.appendChild(tr);
+    }
+    $('#results').classList.remove('hidden');
+  }
+
+  hideResults() {
+    $('#results').classList.add('hidden');
   }
 
   updateHud(d) {
@@ -132,7 +299,7 @@ export class UI {
     set('biome', e.biome, d.biome);
     set('weather', e.weather, d.weather);
     set('spd', e.spd, String(Math.round(d.speed)));
-    const g = Math.min(1, d.speed / 125);
+    const g = Math.min(1, d.speed / 160);
     const off = (157 * (1 - g)).toFixed(1);
     if (L.g !== off) {
       e.gauge.style.strokeDashoffset = off;
@@ -174,9 +341,10 @@ export class UI {
     this._last.dword = null;
   }
 
-  toast(name) {
+  toast(name, small = 'now entering') {
     const t = this.el.toast;
     this.el.toastBig.textContent = name;
+    t.querySelector('.t-small').textContent = small;
     t.classList.add('on');
     clearTimeout(this._toastT);
     this._toastT = setTimeout(() => t.classList.remove('on'), 3400);

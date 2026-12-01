@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <title>Mini Drift</title>
-    <meta name="description" content="A tiny, chill, endless low-poly drifting game. Cruise forever, slide through corners, change the weather." />
+    <meta name="description" content="A tiny low-poly drifting game. Cruise an endless road or race kart-style rivals on three tracks with drift turbos, jumps and tricks." />
     <meta property="og:title" content="Mini Drift" />
-    <meta property="og:description" content="A tiny, chill, endless low-poly drifting game. Cruise forever, slide through corners, change the weather." />
+    <meta property="og:description" content="A tiny low-poly drifting game. Cruise an endless road or race kart-style rivals on three tracks with drift turbos, jumps and tricks." />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://tylerkoa.github.io/minidrift/" />
     <meta property="og:image" content="https://tylerkoa.github.io/minidrift/og.png" />
@@ -37,23 +37,35 @@
     <div id="title" class="screen hidden">
       <div class="title-card">
         <div class="logo"><span class="l1">mini</span><span class="l2">drift</span></div>
-        <p class="tag">a tiny, chill, endless drive</p>
+        <p class="tag" id="title-tag">a tiny, chill, endless drive</p>
+        <div class="mode-tabs" id="mode-tabs">
+          <button data-v="endless">endless drive</button>
+          <button data-v="race">kart race</button>
+        </div>
+        <div class="race-opts" id="race-opts">
+          <div class="tracks" id="track-list"></div>
+          <div class="opt">
+            <span class="lbl">rivals</span>
+            <div class="seg" id="seg-diff"></div>
+          </div>
+          <div class="race-best" id="race-best"></div>
+        </div>
         <button id="btn-start" class="btn big">start driving</button>
         <div class="opt">
           <span class="lbl">paint</span>
           <div class="swatches" data-swatches></div>
         </div>
-        <div class="opt">
+        <div class="opt minor">
           <span class="lbl">vibe</span>
           <div class="seg" data-vibes></div>
         </div>
-        <div class="opt">
+        <div class="opt minor">
           <span class="lbl">weather</span>
           <div class="seg" data-weathers></div>
         </div>
         <div class="keys">
           <span><b>WASD</b> drive</span>
-          <span><b>space</b> drift</span>
+          <span><b>space</b> drift / trick</span>
           <span><b>T</b> cruise</span>
           <span><b>C</b> camera</span>
           <span><b>M</b> music</span>
@@ -64,19 +76,29 @@
     </div>
 
     <div id="hud" class="hidden">
-      <div class="hud-tl">
+      <div class="hud-tl endless-only">
         <div class="chip biome" id="biome-chip">Clover Meadow</div>
         <div class="chip small" id="dist">0.0 km</div>
         <div class="chip small weather-chip" id="weather-chip">clear</div>
         <div class="chip small cruise hidden" id="cruise-chip">cruise on</div>
       </div>
+      <div class="hud-tl race-only">
+        <div class="chip biome" id="race-track">Mudwood Trail</div>
+        <div class="race-chips">
+          <div class="chip lap-chip" id="race-lap">lap 1/3</div>
+          <div class="chip small" id="race-time">0:00.00</div>
+        </div>
+        <div class="chip small" id="race-bestlap">best lap --</div>
+        <ol class="standings" id="standings"></ol>
+      </div>
       <div class="hud-tr">
-        <div class="score-card">
+        <div class="place-card race-only" id="place-card"><span class="pl" id="place">1st</span><span class="of" id="place-of">/ 6</span></div>
+        <div class="score-card endless-only">
           <span class="k">score</span>
           <span class="v" id="score">0</span>
           <span class="best">best drift <b id="best">0</b></span>
         </div>
-        <div class="minimap"><canvas id="minimap"></canvas><span class="mm-key"><i class="t"></i>tight <i class="m"></i>bend</span></div>
+        <div class="minimap"><canvas id="minimap"></canvas><span class="mm-key endless-only"><i class="t"></i>tight <i class="m"></i>bend</span></div>
       </div>
       <div id="drift" class="drift">
         <div class="drift-word" id="drift-word">drift</div>
@@ -87,6 +109,7 @@
         <div class="drift-bar"><i id="drift-bar"></i></div>
       </div>
       <div class="hud-br">
+        <div class="turbo" id="turbo"><span class="tw">turbo</span><i></i><i></i><i></i></div>
         <div class="speed">
           <svg viewBox="0 0 120 70" class="gauge">
             <path class="g-bg" d="M10 62 A50 50 0 0 1 110 62" />
@@ -96,15 +119,18 @@
         </div>
       </div>
       <div class="hud-bl" id="hints">
-        <span><b>space</b> drift</span>
+        <span><b>space</b> drift, let go to boost</span>
+        <span><b>space</b> in the air: trick</span>
         <span><b>R</b> back to road</span>
-        <span><b>T</b> cruise</span>
+        <span class="endless-only"><b>T</b> cruise</span>
         <span><b>C</b> camera</span>
         <span><b>M</b> music</span>
         <span><b>H</b> hide hud</span>
       </div>
     </div>
 
+    <div id="countdown" class="countdown"></div>
+    <div id="banner" class="banner"></div>
     <div id="toast" class="toast"><span class="t-small">now entering</span><span class="t-big" id="toast-big">Clover Meadow</span></div>
     <div id="popups"></div>
     <div id="note" class="note"></div>
@@ -116,7 +142,7 @@
       </div>
       <div class="t-right">
         <button data-t="brake">brake</button>
-        <button data-t="drift" class="t-drift">drift</button>
+        <button data-t="drift" class="t-drift">drift<small>trick</small></button>
       </div>
       <button class="t-menu" data-t="menu">menu</button>
     </div>
@@ -171,17 +197,41 @@
           <input type="range" id="vol-sfx" min="0" max="1" step="0.05" />
         </div>
         <div class="pause-foot">
-          <button id="btn-newroad" class="btn ghost">new road</button>
+          <div class="pause-btns">
+            <button id="btn-newroad" class="btn ghost endless-only">new road</button>
+            <button id="btn-restart" class="btn ghost race-only">restart race</button>
+            <button id="btn-menu" class="btn ghost">main menu</button>
+          </div>
           <div class="keys">
             <span><b>WASD</b> drive</span>
             <span><b>S</b> brake / reverse</span>
-            <span><b>space</b> drift</span>
+            <span><b>space</b> drift (let go to boost)</span>
+            <span><b>space</b> in the air: trick</span>
             <span><b>R</b> back to road</span>
             <span><b>T</b> cruise</span>
             <span><b>C</b> camera</span>
             <span><b>M</b> music</span>
             <span><b>H</b> hide hud</span>
           </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="results" class="screen hidden">
+      <div class="results-card">
+        <div class="res-head">
+          <h2 id="res-title">1st place!</h2>
+          <span class="res-sub" id="res-sub">Mudwood Trail · normal</span>
+        </div>
+        <table class="res-table">
+          <thead><tr><th></th><th>racer</th><th>time</th><th>best lap</th></tr></thead>
+          <tbody id="res-body"></tbody>
+        </table>
+        <div class="res-note" id="res-note"></div>
+        <div class="res-btns">
+          <button id="btn-again" class="btn">race again</button>
+          <button id="btn-next" class="btn ghost">next track</button>
+          <button id="btn-res-menu" class="btn ghost">menu</button>
         </div>
       </div>
     </div>

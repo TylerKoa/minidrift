@@ -6,6 +6,7 @@ import { ROAD, TERRAIN, BIOMES } from './config.js';
 import { Road } from './road.js';
 import { Terrain } from './terrain.js';
 import { MeshBuilder } from './meshbuilder.js';
+import { Shapes } from './shapes.js';
 import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js';
 import { mulberry32, hashInts, clamp } from './noise.js';
 
@@ -273,6 +274,42 @@ uniform float uSnow;`)
       if (Math.floor(i / 2) % 2 === 0) lines.quad(P(i, 0.08, ly), P(i, -0.08, ly), P(j, 0.08, ly), P(j, -0.08, ly), lineC);
     }
     const group = new THREE.Group();
+
+    // jump ramps: striped wedges
+    const ramps = road.ramps.filter((r) => r.i >= i0 && r.i < i1);
+    if (ramps.length) {
+      const rs = new Shapes(200);
+      const cA = new THREE.Color('#F2C14E');
+      const cB = new THREE.Color('#2B2A33');
+      const sideC = new THREE.Color('#D9534F');
+      const RP = (f, o, y) => {
+        const p = road.pointAt(f, {});
+        const x = p.x + Math.cos(p.h) * o;
+        const z = p.z - Math.sin(p.h) * o;
+        return [x, terrain.hLow(x, z) + y, z];
+      };
+      for (const r of ramps) {
+        const L = r.len / ROAD.step;
+        const parts = 6;
+        for (let p = 0; p < parts; p++) {
+          const f0 = r.i + (L * p) / parts, f1 = r.i + (L * (p + 1)) / parts;
+          const y0 = lift + (r.h * p) / parts, y1 = lift + (r.h * (p + 1)) / parts;
+          rs.flat(RP(f0, r.lat - r.hw, y0), RP(f0, r.lat + r.hw, y0), RP(f1, r.lat + r.hw, y1), RP(f1, r.lat - r.hw, y1), p % 2 ? cA : cB);
+          for (const sd of [-1, 1]) {
+            const ref = RP((f0 + f1) / 2, r.lat, 0.3);
+            rs.quadOut(RP(f0, r.lat + sd * r.hw, lift), RP(f1, r.lat + sd * r.hw, lift), RP(f1, r.lat + sd * r.hw, y1), RP(f0, r.lat + sd * r.hw, y0), ref[0], ref[1], ref[2], sideC);
+          }
+        }
+        const fe = r.i + L;
+        const ref = RP(fe - 1, r.lat, r.h * 0.5);
+        rs.quadOut(RP(fe, r.lat - r.hw, lift), RP(fe, r.lat + r.hw, lift), RP(fe, r.lat + r.hw, lift + r.h), RP(fe, r.lat - r.hw, lift + r.h), ref[0], ref[1], ref[2], sideC);
+      }
+      const rm = new THREE.Mesh(rs.build(), this.mat);
+      rm.castShadow = true;
+      rm.receiveShadow = true;
+      group.add(rm);
+    }
+
     const am = new THREE.Mesh(asphalt.build(), this.roadMat);
     am.receiveShadow = true;
     const lm = new THREE.Mesh(lines.build(), this.lineMat);

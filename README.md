@@ -1,10 +1,20 @@
 # Mini Drift
 
-A tiny, chill, endless low-poly drifting game that runs in your browser.
+A tiny low-poly drifting game that runs in your browser. Cruise an endless road, or race five rivals in kart race mode.
 
 **Play:** https://tylerkoa.github.io/minidrift/
 
-- An endless road with sweepers and tight hairpins, and a new road every time
+### Kart race mode
+
+- Three tracks: **Mudwood Trail** (a muddy dirt road through the pines, with hills and puddles), **Sunset Grand Prix** (a wide, fast circuit with kerbs, tire walls and grandstands) and **Downtown Rush** (busy city streets with traffic to dodge)
+- Five AI rivals on easy, normal or hard. They brake for bends, dodge traffic, use boost pads, trick off jumps and fire their own turbos
+- Drift turbo: hold a drift to charge it (blue, then orange, then purple sparks) and let go to fire it
+- Jumps and tricks: tap the drift button in the air to flip, roll or spin, and you get a boost when you land
+- Boost pads, a 3-2-1 countdown with a rocket start (hit the gas on the last light), lap times and your best time per track
+
+### Endless drive
+
+- An endless road with sweepers, tight hairpins and the odd jump, and a new road every time
 - Five areas that blend into each other: Clover Meadow, Sakura Hills, Maple Ridge, Frosty Pass, Lavender Coast
 - Drift chains with a multiplier, and cones to knock over
 - Weather: clear, rain, storm, snow, fog, or auto
@@ -13,7 +23,7 @@ A tiny, chill, endless low-poly drifting game that runs in your browser.
 
 ## Controls
 
-WASD or the arrow keys drive. Space drifts. T turns on cruise. C changes the camera. M toggles the radio. R puts you back on the road. Esc opens the menu.
+WASD or the arrow keys drive. Hold space to drift and let go to fire the turbo. Tap space in the air to do a trick. T turns on cruise (endless only). C changes the camera. M toggles the radio. R puts you back on the road. Esc opens the menu.
 
 ## Credits
 

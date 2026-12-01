@@ -14,6 +14,7 @@ export class Road {
     this.k = []; // curvature
     this.signs = []; // { i, turn }  turn +1 = left, -1 = right
     this.cones = []; // { i, side }
+    this.ramps = []; // { i, lat, hw, len, h }  jumps on some straights
     this.curX = 0;
     this.curZ = -700;
     this.curH = 0;
@@ -50,6 +51,7 @@ export class Road {
     let kind;
     const r = rng();
     if (r < 0.12 && this.lastKind !== 'straight') kind = 'straight';
+    else if (r < 0.23 && this.lastKind !== 'straight' && this.segIndex > 3) kind = 'jump';
     else if (r < 0.5) kind = 'sweeper';
     else kind = 'corner';
 
@@ -57,6 +59,11 @@ export class Road {
     let len;
     if (kind === 'straight') {
       len = 20 + rng() * 40;
+    } else if (kind === 'jump') {
+      // a straight with a ramp near the start and room to land
+      len = 70 + rng() * 20;
+      kind = 'straight';
+      this.ramps.push({ i: n + 9, lat: (rng() - 0.5) * 2.4, hw: 2.2, len: 5, h: 1.35 });
     } else {
       let radius, angle;
       if (kind === 'sweeper') {
