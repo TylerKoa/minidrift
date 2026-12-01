@@ -33,6 +33,76 @@ export class MiniMap {
     this.bg = hex;
   }
 
+  // race mode: a fixed overview of the whole loop
+  setTrack(track) {
+    this.track = track;
+    const b = track.bounds;
+    this.tb = b;
+    this.bgRace = { dirt: '#76A250', circuit: '#86C65B', city: '#C9C3BC' }[track.def.style] || '#9ACF68';
+  }
+
+  drawRace(track, racers) {
+    if (!this.size || !this.canvas.offsetParent) return;
+    const ctx = this.ctx;
+    const S = this.size;
+    const b = this.tb;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = this.bgRace;
+    ctx.fillRect(0, 0, S, S);
+    const pad = 12;
+    const w = b.maxx - b.minx;
+    const h = b.maxz - b.minz;
+    const sc = (S - pad * 2) / Math.max(w, h);
+    const ox = S / 2 + ((b.maxx + b.minx) / 2) * sc;
+    const oy = S / 2 + ((b.maxz + b.minz) / 2) * sc;
+    // +x is the driver's left, so mirror x to keep the map the right way round
+    const X = (x) => ox - x * sc;
+    const Y = (z) => oy - z * sc;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    const path = () => {
+      ctx.beginPath();
+      for (let i = 0; i <= track.n; i += 3) {
+        const k = i % track.n;
+        if (i === 0) ctx.moveTo(X(track.x[k]), Y(track.z[k]));
+        else ctx.lineTo(X(track.x[k]), Y(track.z[k]));
+      }
+      ctx.closePath();
+    };
+    path();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = Math.max(6, track.halfWidth * 2 * sc + 4);
+    ctx.stroke();
+    path();
+    ctx.strokeStyle = ROAD_C;
+    ctx.lineWidth = Math.max(3.5, track.halfWidth * 2 * sc);
+    ctx.stroke();
+    // start line
+    ctx.strokeStyle = '#fff7ea';
+    ctx.lineWidth = 3;
+    const p0 = track.pointAt(0, {});
+    const nx = Math.cos(p0.h) * track.halfWidth * 1.4;
+    const nz = -Math.sin(p0.h) * track.halfWidth * 1.4;
+    ctx.beginPath();
+    ctx.moveTo(X(p0.x - nx), Y(p0.z - nz));
+    ctx.lineTo(X(p0.x + nx), Y(p0.z + nz));
+    ctx.stroke();
+    // racers (player last so it's on top)
+    const list = [...racers].sort((a, c) => (a.isPlayer ? 1 : 0) - (c.isPlayer ? 1 : 0));
+    for (const r of list) {
+      if (r.gone) continue;
+      const x = X(r.car.x);
+      const y = Y(r.car.z);
+      ctx.beginPath();
+      ctx.arc(x, y, r.isPlayer ? 5.5 : 4, 0, Math.PI * 2);
+      ctx.fillStyle = r.paint;
+      ctx.fill();
+      ctx.lineWidth = r.isPlayer ? 2.5 : 1.8;
+      ctx.strokeStyle = INK;
+      ctx.stroke();
+    }
+  }
+
   // heading: map "up" direction in world yaw (radians, 0 = +Z)
   draw(car, world, heading) {
     if (!this.size || !this.canvas.offsetParent) return;
@@ -119,6 +189,17 @@ export class MiniMap {
       toScreen(road.x[i + 2] ?? road.x[i], road.z[i + 2] ?? road.z[i], p);
       ctx.lineTo(p[0], p[1]);
       ctx.stroke();
+    }
+
+    // jump ramps
+    ctx.fillStyle = MEDIUM;
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 1.5;
+    for (const r of road.ramps || []) {
+      if (r.i < i0 || r.i > i1) continue;
+      toScreen(road.x[r.i], road.z[r.i], p);
+      ctx.fillRect(p[0] - 3.5, p[1] - 3.5, 7, 7);
+      ctx.strokeRect(p[0] - 3.5, p[1] - 3.5, 7, 7);
     }
 
     // cones

@@ -14,6 +14,7 @@ export class Road {
     this.k = []; // curvature
     this.signs = []; // { i, turn }  turn +1 = left, -1 = right
     this.cones = []; // { i, side }
+    this.ramps = []; // { i, lat, hw, len, h }  (the endless road stays jump-free: it's a chill drive)
     this.curX = 0;
     this.curZ = -700;
     this.curH = 0;

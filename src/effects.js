@@ -375,3 +375,94 @@ export class DriftSmoke {
 }
 
 const _night = new THREE.Color('#8A90A8');
+// Bright little additive sparks: drift-turbo sparks under the rear wheels and boost embers.
+export class Sparks {
+  constructor(scene, max = 420) {
+    this.max = max;
+    const geo = new THREE.OctahedronGeometry(1, 0);
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#ffffff', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+    });
+    this.mesh = new THREE.InstancedMesh(geo, mat, max);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = 4;
+    const white = new THREE.Color('#ffffff');
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < max; i++) {
+      this.mesh.setColorAt(i, white);
+      this.mesh.setMatrixAt(i, zero);
+    }
+    scene.add(this.mesh);
+    this.p = [];
+    for (let i = 0; i < max; i++) this.p.push({ alive: false });
+    this.next = 0;
+    this._m = new THREE.Matrix4();
+    this._q = new THREE.Quaternion();
+    this._v = new THREE.Vector3();
+    this._s = new THREE.Vector3();
+    this._dir = new THREE.Vector3();
+    this._up = new THREE.Vector3(0, 1, 0);
+    this.any = false;
+  }
+
+  // gravity: how hard they fall (sparks fall, embers float)
+  spawn(x, y, z, vx, vy, vz, size, life, color, gravity = 14) {
+    const i = this.next;
+    this.next = (this.next + 1) % this.max;
+    const p = this.p[i];
+    p.alive = true;
+    p.x = x; p.y = y; p.z = z;
+    p.vx = vx; p.vy = vy; p.vz = vz;
+    p.size = size;
+    p.life = 0;
+    p.max = life;
+    p.g = gravity;
+    this.mesh.setColorAt(i, color);
+    this.mesh.instanceColor.needsUpdate = true;
+    this.any = true;
+  }
+
+  update(dt) {
+    if (!this.any) return;
+    const m = this._m;
+    let alive = false;
+    for (let i = 0; i < this.max; i++) {
+      const p = this.p[i];
+      if (!p.alive) continue;
+      p.life += dt;
+      if (p.life >= p.max) {
+        p.alive = false;
+        m.makeScale(0, 0, 0);
+        this.mesh.setMatrixAt(i, m);
+        continue;
+      }
+      alive = true;
+      p.vy -= p.g * dt;
+      const drag = Math.exp(-1.5 * dt);
+      p.vx *= drag;
+      p.vz *= drag;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.z += p.vz * dt;
+      const t = p.life / p.max;
+      const s = p.size * (1 - t * t);
+      // stretch along the direction of travel so they read as streaks
+      const sp = Math.hypot(p.vx, p.vy, p.vz);
+      if (sp > 0.01) this._q.setFromUnitVectors(this._up, this._dir.set(p.vx / sp, p.vy / sp, p.vz / sp));
+      m.compose(this._v.set(p.x, p.y, p.z), this._q, this._s.set(s * 0.6, s * (1 + Math.min(sp * 0.08, 2.2)), s * 0.6));
+      this.mesh.setMatrixAt(i, m);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.any = alive;
+  }
+
+  clear() {
+    const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+    for (let i = 0; i < this.max; i++) {
+      this.p[i].alive = false;
+      this.mesh.setMatrixAt(i, zero);
+    }
+    this.mesh.instanceMatrix.needsUpdate = true;
+  }
+}

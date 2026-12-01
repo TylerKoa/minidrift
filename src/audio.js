@@ -336,6 +336,67 @@ export class AudioSystem {
   click() {
     this._blip(880, 0.05, 'sine', 0.06);
   }
+
+  // ---- kart bits ----------------------------------------------------------------------
+
+  // turbo whoosh: a filtered noise sweep plus a rising tone; bigger levels, bigger whoosh
+  boost(level = 1, vol = 1) {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const dur = 0.45 + level * 0.15;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noise;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.Q.value = 1.2;
+    f.frequency.setValueAtTime(500, t);
+    f.frequency.exponentialRampToValueAtTime(2600 + level * 600, t + dur * 0.6);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.32 * vol, t + 0.04);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(f).connect(g).connect(this.sfx);
+    src.start(t, Math.random());
+    src.stop(t + dur + 0.05);
+    this._blip(180 + level * 40, dur * 0.8, 'sawtooth', 0.05 * vol, 520 + level * 120);
+  }
+
+  // drift charge level reached: little rising sparkle
+  charge(level) {
+    const base = [0, 76, 81, 86][level] || 76;
+    this._blip(mtof(base), 0.12, 'triangle', 0.06);
+    this._blip(mtof(base + 7), 0.14, 'triangle', 0.04, null, 0.05);
+  }
+
+  trick() {
+    this._blip(mtof(79), 0.1, 'square', 0.04);
+    this._blip(mtof(84), 0.16, 'triangle', 0.07, null, 0.06);
+    this._noiseHit(3200, 1.5, 0.15, 0.05);
+  }
+
+  land() {
+    this._blip(110, 0.16, 'sine', 0.22, 60);
+    this._noiseHit(700, 0.8, 0.1, 0.12);
+  }
+
+  countBeep(go = false) {
+    if (go) {
+      this._blip(mtof(84), 0.5, 'square', 0.07);
+      this._blip(mtof(91), 0.5, 'triangle', 0.06);
+    } else this._blip(mtof(72), 0.22, 'square', 0.06);
+  }
+
+  lap(final = false) {
+    const notes = final ? [72, 76, 79, 84, 88] : [76, 79, 84];
+    notes.forEach((n, i) => this._blip(mtof(n), 0.3, 'triangle', 0.07, null, i * 0.08));
+  }
+
+  finish(place) {
+    const good = place <= 3;
+    const notes = good ? [72, 76, 79, 84, 79, 84, 88] : [72, 71, 69, 67];
+    notes.forEach((n, i) => this._blip(mtof(n), good ? 0.32 : 0.4, 'triangle', 0.08, null, i * (good ? 0.11 : 0.18)));
+  }
 }
 
 // ------------------------------------------------------------------------------------------

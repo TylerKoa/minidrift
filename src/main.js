@@ -4,11 +4,18 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
 import { World } from './world.js';
+import { RaceWorld } from './raceworld.js';
+import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
+import { Race, ordinal, fmtTime } from './race.js';
+import { Online, lastRoom } from './online.js';
+import { seatChange, resumeRace } from './seats.js';
+import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js';
+import { cleanCode } from './net.js';
 import { PropLibrary } from './props.js';
-import { Car, VEHICLES, carSnow } from './car.js';
+import { Car, BOOST_COLORS, carSnow } from './car.js';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
-import { Skids, DriftSmoke } from './effects.js';
+import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js';
 import { DriftScore, tierFor } from './score.js';
@@ -21,10 +28,16 @@ const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
+const RACE_BEST_KEY = 'minidrift.raceBest';
 
 // ---- settings -----------------------------------------------------------------------------
 
-const DEFAULTS = { vehicle: 'car', glow: 'rainbow', smoke: 'cloud', paint: 'chicane', vibe: 'golden', weather: 'auto', autoCycle: false, camera: 'chase', tilt: 1, musicVol: 0.6, sfxVol: 0.8, music: true };
+const DEFAULTS = {
+  paint: 'chicane', vibe: 'golden', weather: 'auto', autoCycle: false, camera: 'chase', tilt: 1, musicVol: 0.6, sfxVol: 0.8, music: true,
+  mode: 'endless', track: 'woods', difficulty: 'normal', name: '',
+  look: { ...DEFAULT_LOOK },
+  glow: 'rainbow', smoke: 'cloud',
+};
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
@@ -47,6 +60,22 @@ function loadBest() {
     return 0;
   }
 }
+function loadRaceBest() {
+  try {
+    return JSON.parse(localStorage.getItem(RACE_BEST_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+}
+function saveRaceBest(b) {
+  try {
+    localStorage.setItem(RACE_BEST_KEY, JSON.stringify(b));
+  } catch {
+    /* ignore */
+  }
+}
+const raceBest = loadRaceBest();
+
 function saveBest(v) {
   try {
     localStorage.setItem(BEST_KEY, String(Math.floor(v)));
@@ -56,6 +85,8 @@ function saveBest(v) {
 }
 
 const settings = loadSettings();
+if (!settings.name) settings.name = `racer${Math.floor(100 + Math.random() * 900)}`;
+settings.look = cleanLook(settings.look);
 
 // ---- renderer / scene ---------------------------------------------------------------------
 
@@ -93,6 +124,8 @@ const skids = new Skids(scene);
 const smoke = new DriftSmoke(scene);
 // tracks pressed into snow: bluish grey, long lasting, faded by the amount of snow cover
 const tracks = new Skids(scene, 6000, { tint: '#7E8AA3', hold: 40, fade: 20, minSeg: 0.5, alpha: 0.55 });
+const puffs = new Puffs(scene);
+const sparks = new Sparks(scene);
 const audio = new AudioSystem();
 audio.musicOn = settings.music;
 audio.setMusicVolume(settings.musicVol);
@@ -108,7 +141,7 @@ function enableTouch() {
   touchMode = true;
   input.touchMode = true;
   document.body.classList.add('touch-mode');
-  document.getElementById('title-foot').textContent = 'tap start. arrows steer, hold drift to slide. gas is automatic.';
+  document.getElementById('title-foot').textContent = 'tap start. arrows steer, hold drift to slide, let go to boost. gas is automatic.';
 }
 if (COARSE) enableTouch();
 window.addEventListener('touchstart', enableTouch, { once: true, passive: true });
@@ -118,6 +151,19 @@ const score = new DriftScore(loadBest());
 let world = null;
 let car = null;
 let lib = null;
+let carTemplate = null; // untouched copy of the car model, cloned for rivals
+const botCars = [];
+let race = null;
+let raceCars = [];
+let resultsAt = 0;
+let resultsShown = false;
+let resultsRefresh = 0;
+let mode = 'endless'; // what's running right now (settings.mode is what the title has picked)
+let onlineRace = false; // the current race is an online one
+let onlineMenu = false; // pause menu open during an online race (the race keeps going)
+let pendingGo = false; // the host said go before this machine finished building the track
+let garageOpen = false;
+const garage = { angle: 2.4, pitch: 0, drag: false, idle: 0, px: 0, py: 0 };
 let state = 'loading'; // loading | title | play | pause | rebuilding
 let cruise = false;
 let hudOn = true;
@@ -131,9 +177,108 @@ const ui = new UI({
   onStart: () => startPlay(),
   onResume: () => setPause(false),
   onNewRoad: () => newRoad(),
+  onRestart: () => {
+    if (onlineRace) {
+      if (online.isHost) online.startRace(world.def.key);
+    } else if (race) startRace(world.def.key);
+  },
+  onMenu: () => {
+    if (onlineRace) {
+      const onResults = !document.getElementById('results').classList.contains('hidden');
+      if (online.isHost && onResults) online.backToLobby();
+      else online.leave();
+      quitToMenu();
+    } else quitToMenu();
+  },
+  onNextTrack: () => {
+    const i = TRACKS.findIndex((t) => t.key === (race ? world.def.key : settings.track));
+    const next = TRACKS[(i + 1) % TRACKS.length].key;
+    if (onlineRace) {
+      if (online.isHost) {
+        online.setSettings({ track: next });
+        online.startRace(next);
+      }
+      return;
+    }
+    settings.track = next;
+    saveSettings();
+    startRace(settings.track);
+  },
+  onGarage: (on) => openGarage(on),
+  onLook: (patch) => {
+    const before = settings.look;
+    settings.look = cleanLook({ ...settings.look, ...patch });
+    audio.start();
+    audio.click();
+    saveSettings();
+    applyLook();
+    ui.sync(settings);
+    // show off new pipes with a little burst of flame
+    if (settings.look.pipes !== before.pipes) car.fireBoost(2, 0.9);
+    if (online.active && !onlineRace) online.setProfile(profile());
+  },
+  onCreateRoom: () => createRoom(),
+  onJoinRoom: (code) => joinRoom(code),
+  onLeaveRoom: () => {
+    audio.click();
+    online.leave();
+    ui.updateLobby(null);
+    ui.setOnlineStatus('left the room');
+  },
+  onHostStart: () => {
+    if (!online.isHost || state !== 'title') return;
+    audio.start();
+    online.startRace();
+  },
+  onName: (name) => {
+    settings.name = String(name || '').trim().slice(0, 14) || settings.name;
+    saveSettings();
+    ui.sync(settings);
+    if (online.active) online.setProfile(profile());
+  },
+  onBots: (on) => {
+    audio.click();
+    online.setSettings({ bots: on });
+  },
+  onCopyLink: () => {
+    const url = inviteLink();
+    const done = () => ui.setOnlineStatus('invite link copied. send it to your friends');
+    try {
+      navigator.clipboard.writeText(url).then(done, () => ui.setOnlineStatus(url));
+    } catch {
+      ui.setOnlineStatus(url);
+    }
+  },
+  onMode: (m) => {
+    settings.mode = m;
+    audio.start();
+    audio.click();
+    saveSettings();
+    ui.sync(settings);
+    showRaceBest();
+  },
+  onTrack: (k) => {
+    settings.track = k;
+    if (online.isHost) online.setSettings({ track: k });
+    audio.start();
+    audio.click();
+    saveSettings();
+    ui.sync(settings);
+    showRaceBest();
+  },
+  onDifficulty: (k) => {
+    settings.difficulty = k;
+    if (online.isHost) online.setSettings({ difficulty: k });
+    audio.start();
+    audio.click();
+    saveSettings();
+    ui.sync(settings);
+    showRaceBest();
+  },
   onPaint: (key) => {
     settings.paint = key;
     applyPaint();
+    if (online.active && !onlineRace) online.setProfile(profile());
     audio.start();
     audio.click();
     saveSettings();
@@ -174,15 +319,6 @@ const ui = new UI({
     audio.setMusicVolume(v);
     saveSettings();
   },
-  onVehicle: (key) => {
-    if (!rides[key]) return;
-    settings.vehicle = key;
-    switchVehicle(key);
-    audio.start();
-    audio.click();
-    saveSettings();
-    ui.sync(settings);
-  },
   onGlow: (key) => {
     settings.glow = key;
     applyPaint();
@@ -215,38 +351,293 @@ const ui = new UI({
   },
 });
 ui.sync(settings);
+showRaceBest();
+
+function showRaceBest() {
+  const t = raceBest[`${settings.track}.${settings.difficulty}`];
+  ui.setBest(t ? `your best here: ${fmtTime(t.time)} (${ordinal(t.place)})` : '3 laps against 5 rivals');
+}
+
+// ---- online ---------------------------------------------------------------------------------
+
+const online = new Online({
+  lobby: (st) => {
+    ui.updateLobby(st);
+    // keep the host's pickers showing the room's settings
+    if (st.host) {
+      settings.track = st.settings.track;
+      settings.difficulty = st.settings.difficulty;
+      ui.sync(settings);
+    }
+  },
+  start: (cfg, joining) => startRace(cfg.track, cfg, joining),
+  go: () => {
+    if (race && onlineRace && state !== 'rebuilding') beginOnline();
+    else pendingGo = true;
+  },
+  resume: (d) => applyResume(d),
+  seat: (seat, kind, s, p, was) => applySeat(seat, kind, s, p, was),
+  // can someone still drop into the race the host is running?
+  canJoin: () => !!(race && onlineRace && state === 'play' && race.phase !== 'done'),
+  // which of these (bot) seats should a late joiner take over: the one furthest back
+  pickSeat: (ids) => {
+    if (!race) return null;
+    const c = race.racers.filter((r) => ids.includes(r.id) && !r.finished && !r.gone && !r.isPlayer);
+    c.sort((x, y) => x.prog - y.prog);
+    return c.length ? c[0].id : null;
+  },
+  clock: () => ({ t: race.t, phase: race.phase, count: race.count, s: null, p: null }),
+  reconnecting: (on) => {
+    if (on) {
+      ui.setOnlineStatus('lost the connection. reconnecting...');
+      if (onlineRace && state === 'play') ui.banner('reconnecting...', true, 0);
+    } else {
+      ui.setOnlineStatus('reconnected');
+      if (ui._bannerText === 'reconnecting...') ui.banner(null);
+    }
+  },
+  closed: (reason) => {
+    ui.updateLobby(null);
+    ui.setOnlineStatus(reason, true);
+    if (ui._bannerText === 'reconnecting...') ui.banner(null);
+    if (onlineRace) {
+      quitToMenu();
+      setTimeout(() => ui.note(reason), 900);
+    }
+  },
+  lobbyBack: () => {
+    if (onlineRace) quitToMenu();
+  },
+  note: (text) => ui.note(text),
+  status: (text) => ui.setOnlineStatus(text),
+});
+online.botPool = RIVALS;
+
+function profile() {
+  return { name: settings.name, paint: paintColor(), look: cleanLook(settings.look) };
+}
+
+function inviteLink() {
+  const u = new URL(location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('room', online.code || '');
+  if (online.room && online.room.local) u.searchParams.set('net', 'local');
+  return u.toString();
+}
+
+function netError(e) {
+  const m = String((e && (e.type || e.message)) || e);
+  if (/p2p-blocked/.test(m)) return 'found the room, but this network is blocking the link to the host. try another wifi or a phone hotspot';
+  if (/not-found|peer-unavailable/.test(m)) return 'no room with that code. check it and try again';
+  if (/no-code|unavailable-id/.test(m)) return "couldn't open the room. try again";
+  if (/network|server|socket|timeout|unavailable|load/i.test(m)) return "couldn't reach the online server. check your connection";
+  if (/browser-incompatible/.test(m)) return "this browser can't do online play";
+  return `couldn't connect (${m})`;
+}
+
+// reuse: reopen our own room under the same code (after a page refresh)
+async function createRoom(reuse = null) {
+  if (online.active) return;
+  audio.start();
+  if (!reuse) audio.click();
+  ui.setOnlineBusy(true);
+  ui.setOnlineStatus(reuse ? `reopening room ${reuse}...` : 'opening a room...');
+  try {
+    online.settings = { track: settings.track, difficulty: settings.difficulty, bots: online.settings.bots };
+    await online.create(profile(), reuse);
+    ensureTicker();
+    ui.setOnlineStatus(reuse ? 'room reopened. anyone who was here can hop back in' : 'room open. copy the invite link or share the code');
+  } catch (e) {
+    online.leave();
+    ui.updateLobby(null);
+    ui.setOnlineStatus(netError(e), true);
+  }
+  ui.setOnlineBusy(false);
+}
+
+async function joinRoom(code, again = false) {
+  code = cleanCode(code);
+  if (online.active) return;
+  if (code.length < 5) {
+    ui.setOnlineStatus('room codes have 5 letters', true);
+    return;
+  }
+  audio.start();
+  if (!again) audio.click();
+  ui.setOnlineBusy(true);
+  ui.setOnlineStatus(again ? `rejoining ${code}...` : `joining ${code}...`);
+  try {
+    await online.join(code, profile());
+    ensureTicker();
+    ui.setOnlineStatus('joined! waiting for the host to start');
+  } catch (e) {
+    online.leave();
+    ui.updateLobby(null);
+    ui.setOnlineStatus(again ? 'that room is gone' : netError(e), !again);
+  }
+  ui.setOnlineBusy(false);
+}
+
+function beginOnline() {
+  pendingGo = false;
+  race.begin();
+  ui.banner(null);
+}
+
+// The host's clock, and (when dropping into a race that's already going) my seat's car.
+function applyResume(d) {
+  if (!race || !onlineRace) return;
+  const handed = resumeRace(race, car, d);
+  if (d.phase !== 'wait') {
+    pendingGo = false;
+    ui.banner(null);
+  }
+  if (!handed) return;
+  skids.breakTrail(0);
+  skids.breakTrail(1);
+  placeCamera(1, true);
+  if (race.started) ui.toast(world.def.name, "you're in. go go go!");
+}
+
+// A seat changed hands mid-race (see seats.js).
+function applySeat(seat, kind, s, p, was) {
+  if (!race || !onlineRace) return null;
+  const ctx = {
+    race,
+    world,
+    host: online.isHost,
+    newCar: () => {
+      const c = getBotCar(raceCars.length);
+      c.root.visible = true;
+      scene.add(c.root);
+      raceCars.push(c);
+      c.surfaceGrip = car.surfaceGrip;
+      return c;
+    },
+    setLook: (c, look) => setCarLook(c, look),
+    note: (text) => {
+      if (state === 'play') ui.note(text);
+    },
+  };
+  return seatChange(ctx, seat, kind, s, p, was);
+}
+
+// ---- staying alive in the background ------------------------------------------------------
+// Browsers stop drawing hidden tabs, which used to freeze an online race (and, on the host,
+// everyone's bots). A worker's timer keeps ticking in the background, so the race carries on.
+
+let ticker = null;
+function ensureTicker() {
+  if (ticker) return;
+  try {
+    const src = 'setInterval(function () { postMessage(0); }, 33);';
+    ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    ticker.onmessage = backgroundTick;
+  } catch {
+    ticker = setInterval(backgroundTick, 250);
+  }
+}
+
+function backgroundTick() {
+  if (!document.hidden) return; // the normal loop is running
+  online.pump();
+  if (!onlineRace || !race || state !== 'play') return;
+  const t = performance.now();
+  const dt = Math.min(0.1, (t - last) / 1000);
+  last = t;
+  if (!(dt > 0)) return;
+  stepRace(dt);
+  raceEvents();
+  car.events.length = 0;
+  for (const c of raceCars) c.events.length = 0;
+}
+
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = performance.now();
+    return;
+  }
+  last = performance.now();
+  if (onlineRace && race) {
+    holdScreen(true);
+    if (race.started && !race.player.finished && performance.now() - hiddenAt > 1500) ui.note('autopilot drove while you were away');
+  }
+});
+
+// keep a phone's screen from dimming mid-race
+let wakeLock = null;
+async function holdScreen(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock && !document.hidden) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => (wakeLock = null));
+    } else if (!on && wakeLock) {
+      const w = wakeLock;
+      wakeLock = null;
+      await w.release();
+    }
+  } catch {
+    /* not supported or not allowed: no harm */
+  }
+}
 
 // Audio needs a user gesture; start it on the first one anywhere.
 const wake = () => audio.start();
 window.addEventListener('pointerdown', wake);
 window.addEventListener('keydown', wake);
 
+function paintColor() {
+  return (PAINTS.find((x) => x.key === settings.paint) || PAINTS[0]).color;
+}
 function applyPaint() {
-  const p = PAINTS.find((x) => x.key === settings.paint) || PAINTS[0];
   if (!car) return;
-  car.setPaint(p.color);
+  car.setPaint(paintColor());
   car.setGlow(settings.glow || 'off');
 }
-
-// vehicles: GLB scenes kept as templates; each spawn gets its own clone
-const rides = { car: null, truck: null };
-function makeVehicle(key) {
-  const k = rides[key] ? key : 'car';
-  return new Car(rides[k] ? rides[k].clone(true) : null, VEHICLES[k]);
+// put the player's garage build on their car
+function applyLook() {
+  if (!car || !carTemplate) return;
+  car.setLook(carTemplate, settings.look);
+  car.setPaint(paintColor());
 }
-function switchVehicle(key) {
-  const old = car;
-  car = makeVehicle(key);
-  scene.add(car.root);
-  if (old) {
-    car.copyStateFrom(old);
-    old.dispose();
-  }
-  applyPaint();
-  car.updateVisual(0.016, world, sky.night);
-  skids.breakTrail(0);
-  skids.breakTrail(1);
-  for (let i = 0; i < 4; i++) tracks.breakTrail(i);
+
+function openGarage(on) {
+  if (on && state !== 'title') return;
+  if (on === garageOpen) return;
+  garageOpen = on;
+  audio.start();
+  audio.click();
+  ui.show('title', !on && state === 'title');
+  ui.showGarage(on);
+  garage.idle = 0;
+  if (on) garage.angle = 2.4;
+}
+
+// drag on the scene to spin the car around in the garage
+{
+  const el = document.getElementById('game');
+  el.addEventListener('pointerdown', (e) => {
+    if (!garageOpen) return;
+    garage.drag = true;
+    garage.px = e.clientX;
+    garage.py = e.clientY;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!garage.drag) return;
+    garage.angle -= (e.clientX - garage.px) * 0.009;
+    garage.pitch = clamp(garage.pitch + (e.clientY - garage.py) * 0.004, -0.35, 0.9);
+    garage.px = e.clientX;
+    garage.py = e.clientY;
+    garage.idle = 0;
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, () => (garage.drag = false));
 }
 
 // ---- loading ------------------------------------------------------------------------------
@@ -265,7 +656,19 @@ function loadGLB(url) {
   });
 }
 
-const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+// next frame (or shortly, if the tab is hidden and frames aren't coming)
+const frame = () =>
+  new Promise((r) => {
+    let done = false;
+    const go = () => {
+      if (!done) {
+        done = true;
+        r();
+      }
+    };
+    requestAnimationFrame(go);
+    setTimeout(go, 150);
+  });
 
 // Build all chunks around the car before showing it. Progress goes from p0 to p1.
 async function buildAround(x, z, idx, p0, p1) {
@@ -306,16 +709,17 @@ async function boot() {
     loadGLB('./assets/models/props.glb'),
   ]);
   ui.setLoading(0.2);
-  rides.car = carRoot;
-  rides.truck = truckRoot;
-  ui.setRideAvailable('truck', !!truckRoot);
-  if (!rides[settings.vehicle]) settings.vehicle = 'car';
+  setTruckTemplate(truckRoot);
+  ui.setBodyAvailable('truck', !!truckRoot);
+  if (settings.look && settings.look.body === 'truck' && !truckRoot) settings.look.body = 'coupe';
   ui.sync(settings);
 
   lib = new PropLibrary(propsRoot);
-  car = makeVehicle(settings.vehicle);
+  carTemplate = carRoot ? carRoot.clone(true) : null;
+  car = new Car(carRoot);
   scene.add(car.root);
   applyPaint();
+  if (JSON.stringify(settings.look) !== JSON.stringify(DEFAULT_LOOK)) applyLook();
 
   sky.setTime(skyT);
   const seed = (Math.random() * 1e9) >>> 0;
@@ -344,12 +748,29 @@ async function boot() {
   ui.show('title', true);
   last = performance.now();
   requestAnimationFrame(loop);
+
+  // invite links: ?room=CODE opens the online tab and joins.
+  // after a refresh, hop back into the room this tab was in (and reopen it if we were hosting)
+  const room = cleanCode(new URLSearchParams(location.search).get('room'));
+  const prev = lastRoom();
+  if (prev && (room.length < 5 || prev.code === room)) {
+    settings.mode = 'online';
+    ui.sync(settings);
+    if (prev.role === 'host') createRoom(prev.code);
+    else joinRoom(prev.code, true);
+  } else if (room.length === 5) {
+    settings.mode = 'online';
+    ui.sync(settings);
+    document.getElementById('mp-code').value = room;
+    joinRoom(room);
+  }
 }
 
 // ---- weather glue -------------------------------------------------------------------------
 
 function biomeKey() {
   if (!world || !car) return 'meadow';
+  if (world.isRace) return world.def.weatherKey;
   return BIOMES[world.terrain.biomeIndex(car.x, car.z)].key;
 }
 
@@ -360,6 +781,7 @@ function applyWeather(dt) {
   world.setWeather(v.wet, v.cover);
   car.surfaceGrip = v.grip;
   carSnow.value = v.cover * 0.9;
+  for (const c of raceCars) c.surfaceGrip = v.grip;
   if (cloudMat) cloudMat.color.copy(_cloudC.setScalar(1 - 0.3 * v.overcast));
   audio.updateWeather(v, car.speed);
   // thunder rolls in a moment after each flash
@@ -380,6 +802,14 @@ function applyWeather(dt) {
 
 function startPlay() {
   if (state !== 'title') return;
+  if (settings.mode === 'race') {
+    startRace(settings.track);
+    return;
+  }
+  if (settings.mode === 'online') {
+    if (online.isHost) online.startRace();
+    return;
+  }
   audio.start();
   audio.click();
   state = 'play';
@@ -396,6 +826,20 @@ function startPlay() {
 }
 
 function setPause(on) {
+  if (onlineRace) {
+    // online races can't stop: the menu opens over the running race
+    if (on && state === 'play' && !onlineMenu) {
+      onlineMenu = true;
+      ui.show('pause', true);
+      ui.sync(settings);
+    } else if (!on && onlineMenu) {
+      onlineMenu = false;
+      ui.show('pause', false);
+      audio.click();
+    }
+    input.clearQueue();
+    return;
+  }
   if (on && state === 'play') {
     state = 'pause';
     ui.show('pause', true);
@@ -411,6 +855,7 @@ function setPause(on) {
 
 async function newRoad() {
   if (state !== 'pause' && state !== 'play') return;
+  if (race) return;
   state = 'rebuilding';
   ui.show('pause', false);
   const ld = document.getElementById('loading');
@@ -437,12 +882,299 @@ async function newRoad() {
 }
 
 function resetCar() {
+  if (race) {
+    race.world.respawn(car, race.player.fi);
+    return;
+  }
   const idx = Math.max(2, Math.floor(car.q.index ?? world.road.indexAtZ(car.z)));
   car.resetTo(world.road, idx);
   skids.breakTrail(0);
   skids.breakTrail(1);
   for (let i = 0; i < 4; i++) tracks.breakTrail(i);
   car.step(STEP, { throttle: 0, brake: 0, steer: 0, handbrake: false }, world);
+}
+
+// ---- race mode ----------------------------------------------------------------------------
+
+function showLoadingScreen() {
+  const ld = document.getElementById('loading');
+  ld.classList.remove('hidden', 'fade');
+  ui.setLoading(0);
+}
+
+function shuffle(arr) {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// give a (rival / remote) car a build, skipping the rebuild if it already has it
+function setCarLook(c, look) {
+  const l = cleanLook(look);
+  if (!carTemplate || JSON.stringify(c.look) === JSON.stringify(l)) return;
+  c.setLook(carTemplate, l);
+}
+
+function getBotCar(k) {
+  while (botCars.length <= k) {
+    const c = new Car(carTemplate ? carTemplate.clone(true) : null, { lights: false });
+    botCars.push(c);
+  }
+  return botCars[k];
+}
+
+function clearRace() {
+  for (const c of botCars) c.root.removeFromParent();
+  raceCars = [];
+  race = null;
+  resultsShown = false;
+  resultsAt = 0;
+  car.perf.top = 1;
+  car.perf.accel = 1;
+  ui.hideResults();
+  ui.banner(null);
+}
+
+async function startRace(trackKey, cfg = null, joining = false) {
+  if (state === 'rebuilding' || state === 'loading') {
+    if (cfg) setTimeout(() => startRace(trackKey, cfg, joining), 400);
+    return;
+  }
+  audio.start();
+  audio.click();
+  const def = TRACKS.find((t) => t.key === trackKey) || TRACKS[0];
+  const diff = DIFFICULTIES.find((d) => d.key === (cfg ? cfg.difficulty : settings.difficulty)) || DIFFICULTIES[1];
+  pendingGo = false;
+  onlineMenu = false;
+  if (garageOpen) openGarage(false);
+  const sameTrack = world && world.isRace && world.def.key === def.key;
+  state = 'rebuilding';
+  ui.show('title', false);
+  ui.show('pause', false);
+  clearRace();
+  if (!sameTrack) {
+    showLoadingScreen();
+    await frame();
+    world.dispose();
+    skids.clear();
+    sparks.clear();
+    world = new RaceWorld(scene, def, lib);
+    await world.build((f) => ui.setLoading(f));
+  } else {
+    skids.clear();
+    sparks.clear();
+  }
+
+  onlineRace = !!cfg;
+  ui.setOnlineRace(onlineRace, online.isHost);
+  if (cfg) {
+    // online: the host's grid, in the host's order. each seat is a person or a bot
+    const racers = [];
+    let k = 0;
+    for (const r of cfg.racers) {
+      if (r.pid && r.pid === online.myId) {
+        car.setPaint(r.paint);
+        racers.push({ car, id: r.id, name: r.name, paint: r.paint, isPlayer: true, human: true });
+      } else {
+        const c = getBotCar(k++);
+        setCarLook(c, r.look);
+        c.setPaint(r.paint);
+        c.root.visible = !r.gone;
+        scene.add(c.root);
+        racers.push({ car: c, id: r.id, name: r.name, paint: r.paint, isPlayer: false, human: !r.bot, away: !!r.away, puppet: !(r.bot && online.isHost) });
+      }
+    }
+    if (!racers.some((r) => r.isPlayer)) {
+      // no seat for us after all (the room moved on while we were loading)
+      for (const r of racers) r.car.root.removeFromParent();
+      state = 'play';
+      onlineRace = true;
+      quitToMenu();
+      return;
+    }
+    raceCars = racers.filter((r) => !r.isPlayer).map((r) => r.car);
+    race = new Race(world, racers, def, diff, { online: true });
+    race.raceId = cfg.raceId;
+    race.grid(racers.map((_, i) => i));
+    for (const r of cfg.racers) if (r.gone) race.drop(r.id);
+  } else {
+    // racers: you + five rivals in other paints
+    applyPaint();
+    const mine = paintColor().toLowerCase();
+    const rivals = shuffle(RIVALS.filter((r) => r.paint.toLowerCase() !== mine)).slice(0, 5);
+    const racers = [{ car, name: 'you', paint: paintColor(), isPlayer: true }];
+    rivals.forEach((r, k) => {
+      const c = getBotCar(k);
+      setCarLook(c, randomLook());
+      c.setPaint(r.paint);
+      c.root.visible = true;
+      scene.add(c.root);
+      racers.push({ car: c, name: r.name, paint: r.paint, isPlayer: false });
+    });
+    raceCars = racers.slice(1).map((r) => r.car);
+    race = new Race(world, racers, def, diff);
+    // you start further back on the harder settings
+    const slot = { easy: 2, normal: 4, hard: 5 }[diff.key] ?? 4;
+    const order = [1, 2, 3, 4, 5];
+    order.splice(slot, 0, 0);
+    race.grid(order);
+  }
+  for (const r of race.racers) {
+    r.car.step(STEP, IDLE, world);
+    r.car.vx = r.car.vz = 0;
+    r.car.updateVisual(STEP, world, sky.night);
+    r.car.events.length = 0;
+  }
+
+  mode = 'race';
+  ui.setMode('race');
+  minimap.setTrack(world.track);
+  weather.setMode(settings.weather, biomeKey());
+  weather.snap();
+  weather.update(0, camera.position, biomeKey());
+  applyWeather(0);
+  placeCamera(1, true);
+  if (!sameTrack) {
+    renderer.compile(scene, camera);
+    ui.hideLoading();
+  }
+  cruise = false;
+  state = 'play';
+  playTime = 0;
+  ui.show('hud', true);
+  ui.setHudVisible(hudOn);
+  ui.fadeHints(false);
+  minimap.resize();
+  if (cfg) {
+    if (!online.cfg || online.cfg.raceId !== cfg.raceId) {
+      // the room closed or moved on while this track was loading
+      quitToMenu();
+      return;
+    }
+    const people = cfg.racers.filter((r) => !r.bot && !r.gone).length;
+    ui.toast(def.name, joining ? 'joining the race...' : `online race · ${people} ${people === 1 ? 'player' : 'players'} · ${def.laps} laps`);
+    holdScreen(true);
+    online.markLoaded();
+    if (pendingGo) beginOnline();
+    else ui.banner(joining ? 'joining the race...' : 'waiting for everyone...', false, 0);
+  } else ui.toast(def.name, `${diff.name} race · ${def.laps} laps`);
+  last = performance.now();
+  input.clearQueue();
+}
+
+async function quitToMenu() {
+  if (state === 'rebuilding' || state === 'loading') return;
+  audio.click();
+  const wasRace = !!race || (world && world.isRace);
+  state = 'rebuilding';
+  ui.show('pause', false);
+  ui.show('hud', false);
+  clearRace();
+  const wasOnline = onlineRace;
+  onlineRace = false;
+  onlineMenu = false;
+  pendingGo = false;
+  ui.setOnlineRace(false, false);
+  ui.updateTags([]);
+  holdScreen(false);
+  mode = 'endless';
+  ui.setMode('endless');
+  cruise = false;
+  if (wasOnline) settings.mode = 'online';
+  if (wasRace) {
+    showLoadingScreen();
+    await frame();
+    world.dispose();
+    skids.clear();
+    sparks.clear();
+    const seed = (Math.random() * 1e9) >>> 0;
+    const idx = makeWorld(seed);
+    await buildAround(car.x, car.z, idx, 0.05, 1);
+    ui.hideLoading();
+  }
+  score.km = 0;
+  score._reset();
+  state = 'title';
+  weather.setMode(settings.weather, biomeKey());
+  applyWeather(0);
+  placeCamera(1, true);
+  ui.show('title', true);
+  ui.sync(settings);
+  ui.updateLobby(online.active ? online._lobbyState() : null);
+  showRaceBest();
+  last = performance.now();
+  input.clearQueue();
+}
+
+function raceEvents() {
+  for (const e of race.takeEvents()) {
+    if (e.type === 'count') {
+      ui.countdown(String(e.n));
+      audio.countBeep(false);
+    } else if (e.type === 'go') {
+      ui.countdown('GO!', true);
+      audio.countBeep(true);
+    } else if (e.type === 'rocket') {
+      ui.popup('rocket start!', 'boost', 'best');
+    } else if (e.type === 'lap') {
+      if (e.lap >= 2) {
+        ui.banner(e.final ? 'final lap!' : `lap ${e.lap}/${race.laps}`, false, 2);
+        audio.lap(e.final);
+        if (e.time) ui.popup('lap', fmtTime(e.time), 'small');
+      }
+    } else if (e.type === 'finish') {
+      ui.banner(`${ordinal(e.place)} place!`, false, 2.6);
+      audio.finish(e.place);
+      resultsAt = race.t + 2.8;
+      const k = `${world.def.key}.${race.diff.key}`;
+      const prev = raceBest[k];
+      const p = race.player;
+      if (!onlineRace && (!prev || p.finishTime < prev.time)) {
+        raceBest[k] = { time: p.finishTime, place: p.place };
+        race.newBest = true;
+        saveRaceBest(raceBest);
+      }
+    } else if (e.type === 'done') {
+      if (resultsShown) showResults();
+    } else if (e.type === 'respawn') {
+      ui.note(e.why === 'lost' ? 'back on the track' : 'unstuck. back on the track');
+    }
+  }
+  if (race.player.finished && !resultsShown && race.t >= resultsAt) {
+    resultsShown = true;
+    showResults();
+  }
+  // online: keep the table fresh while others are still racing
+  if (resultsShown && onlineRace && race.phase !== 'done') {
+    resultsRefresh = (resultsRefresh || 0) + 1;
+    if (resultsRefresh % 30 === 0) showResults();
+  }
+  const ww = race.player.wrongWay && !race.player.finished;
+  if (ww) ui.banner('wrong way!', true, 0);
+  else if (ui._bannerText === 'wrong way!') ui.banner(null);
+}
+
+function showResults() {
+  const p = race.player;
+  const rows = race.standings().map((r) => ({
+    place: r.place,
+    name: r.away ? `${r.name} (away)` : r.name,
+    paint: r.paint,
+    isPlayer: r.isPlayer,
+    time: r.dnf ? (r.gone ? 'left' : 'DNF') : r.finished ? fmtTime(r.finishTime) : 'racing...',
+    estimated: r.estimated,
+    best: isFinite(r.bestLap) ? fmtTime(r.bestLap) : '--',
+  }));
+  const cheers = ['', 'champion!', 'so close!', 'on the podium!'];
+  ui.showResults({
+    title: `${ordinal(p.place)} place${p.place === 1 ? '!' : ''}`,
+    sub: onlineRace ? `${world.def.name} · online` : `${world.def.name} · ${race.diff.name}`,
+    note: race.newBest ? `new best time: ${fmtTime(p.finishTime)}  ${cheers[p.place] || ''}` : cheers[p.place] || 'press race again for a rematch',
+    rows,
+  });
 }
 
 // ---- autopilot (title screen + cruise) ----------------------------------------------------
@@ -483,6 +1215,7 @@ const _desired = new THREE.Vector3();
 const _lookT = new THREE.Vector3();
 const _proj = new THREE.Vector3();
 const _cq = {};
+const view = { x: 0, y: 0, w: 0, h: 0 };
 
 function placeCamera(dt, snap = false) {
   const titleMode = state === 'title' || state === 'loading';
@@ -496,7 +1229,18 @@ function placeCamera(dt, snap = false) {
   let fovT;
   let band;
   let tilt;
-  if (titleMode) {
+  if (titleMode && garageOpen) {
+    // garage: a slow turntable you can grab and spin
+    garage.idle += dt;
+    if (!garage.drag && garage.idle > 2.5) garage.angle += dt * 0.3;
+    const a = car.yaw + garage.angle;
+    const r = 4.7 + car.camLift;
+    _desired.set(car.x + Math.sin(a) * r, car.y + 1.15 + car.camLift * 0.5 + garage.pitch * 2.2, car.z + Math.cos(a) * r);
+    _lookT.set(car.x, car.y + 0.5 + car.camLift * 0.6, car.z);
+    fovT = 40;
+    band = 0.16;
+    tilt = [0, 1.0, 1.8][settings.tilt] ?? 1.0;
+  } else if (titleMode) {
     // title: swing around the front so you can see the car's face
     cam.orbit += dt * 0.11;
     const a = cam.yaw + 0.62 + Math.sin(cam.orbit) * 0.5;
@@ -509,10 +1253,11 @@ function placeCamera(dt, snap = false) {
   } else {
     const s = Math.sin(cam.yaw);
     const co = Math.cos(cam.yaw);
-    const tall = clamp(car.height / 0.96, 1, 1.35);
-    _desired.set(car.x - s * c.dist * (0.6 + 0.4 * tall), car.y + c.height * tall, car.z - co * c.dist * (0.6 + 0.4 * tall));
-    _lookT.set(car.x + s * c.ahead, car.y + c.lookY, car.z + co * c.ahead);
+    const lift = settings.camera === 'far' ? 0 : car.camLift;
+    _desired.set(car.x - s * (c.dist + lift * 0.8), car.y + c.height + lift, car.z - co * (c.dist + lift * 0.8));
+    _lookT.set(car.x + s * c.ahead, car.y + c.lookY + lift * 0.45, car.z + co * c.ahead);
     fovT = c.fov + (settings.camera === 'far' ? speed * 0.06 : speed * 0.32);
+    if (car.boost > 0) fovT += settings.camera === 'far' ? 2 : 5;
     band = c.band;
     tilt = c.tilt[settings.tilt] ?? c.tilt[1];
   }
@@ -526,7 +1271,7 @@ function placeCamera(dt, snap = false) {
     // orbit is smoothed relative to the car, so the camera never lags behind it
     _off.set(_desired.x - car.x, _desired.y - car.y, _desired.z - car.z);
     if (snap) cam.off.copy(_off);
-    else cam.off.lerp(_off, 1 - Math.exp(-2.5 * dt));
+    else cam.off.lerp(_off, 1 - Math.exp(-(garageOpen ? 9 : 2.5) * dt));
     cam.pos.set(car.x + cam.off.x, Math.max(car.y + cam.off.y, g + 0.45), car.z + cam.off.z);
     cam.look.copy(_lookT);
     cam.fov = fovT;
@@ -543,6 +1288,17 @@ function placeCamera(dt, snap = false) {
     cam.look.y = damp(cam.look.y, _lookT.y, rate * 1.6, dt);
     cam.look.z = damp(cam.look.z, _lookT.z, rate * 1.6, dt);
     cam.fov = damp(cam.fov, fovT, 3, dt);
+  }
+  // garage: slide the view over so the car sits clear of the panel
+  const vx = garageOpen && innerWidth > 720 ? Math.round(Math.min(200, innerWidth * 0.15)) : 0;
+  const vy = garageOpen && innerWidth <= 720 ? Math.round(innerHeight * 0.2) : 0;
+  if (vx !== view.x || vy !== view.y || innerWidth !== view.w || innerHeight !== view.h) {
+    view.x = vx;
+    view.y = vy;
+    view.w = innerWidth;
+    view.h = innerHeight;
+    if (vx || vy) camera.setViewOffset(innerWidth, innerHeight, -vx, vy, innerWidth, innerHeight);
+    else camera.clearViewOffset();
   }
   camera.position.copy(cam.pos);
   if (shake > 0.001) {
@@ -569,80 +1325,175 @@ const _wp = new THREE.Vector3();
 const _dust = new THREE.Color();
 const _snowDust = new THREE.Color('#F4F7FC');
 const _tq = {};
-let puffAcc = 0;
-let dustAcc = 0;
+const _ex = new THREE.Vector3();
+const _spk = new THREE.Color();
+const CHARGE_COLORS = [null, new THREE.Color('#4FA8FF'), new THREE.Color('#FF9A3A'), new THREE.Color('#D45BFF')];
+const fx = new Map(); // per-car effect accumulators
 
-function updateEffects(dt) {
-  const sliding = car.drifting && !car.airborne && car.speed > 4 && Math.abs(car.driftAngle) > 0.12 && !car.offroad;
-  const hardBrake = car.braking && car.speed > 9 && !car.offroad && !car.airborne;
+function snowCover() {
+  return world && !world.isRace ? weather.v.cover : 0;
+}
+
+function updateCarEffects(c, k, dt, near) {
+  let a = fx.get(c);
+  if (!a) fx.set(c, (a = { puff: 0, dust: 0, spark: 0, ember: 0, mud: 0 }));
+  const sliding = c.drifting && !c.airborne && c.speed > 4 && Math.abs(c.driftAngle) > 0.12 && !c.offroad;
+  const hardBrake = c.braking && c.speed > 9 && !c.offroad && !c.airborne;
   for (let i = 0; i < 2; i++) {
-    car.rearWheelWorld(_wp, i);
-    if (sliding || hardBrake) {
-      const strength = sliding ? clamp(Math.abs(car.driftAngle) * 1.3, 0.25, 0.85) : 0.3;
-      skids.add(i, _wp.x, _wp.y, _wp.z, strength, 0.16);
-    } else skids.breakTrail(i);
+    c.rearWheelWorld(_wp, i);
+    if ((sliding || hardBrake) && near) {
+      const strength = sliding ? clamp(Math.abs(c.driftAngle) * 1.3, 0.25, 0.85) : 0.3;
+      skids.add(k * 2 + i, _wp.x, _wp.y, _wp.z, strength, 0.16);
+    } else skids.breakTrail(k * 2 + i);
+  }
+  if (!near) return;
+
+  // snow: every wheel of the player's car presses a track into the snow
+  const cover = snowCover();
+  if (k === 0) {
+    if (cover > 0.2 && !c.airborne && c.speed > 0.3) {
+      for (let i = 0; i < c.wheels.length; i++) {
+        c.wheelWorld(_wp, i);
+        world.road.query(_wp.x, _wp.z, _tq);
+        _wp.y = world.terrain.ground(_wp.x, _wp.z, _tq);
+        tracks.add(i, _wp.x, _wp.y, _wp.z, 1, c.tireWidth);
+      }
+    } else for (let i = 0; i < 4; i++) tracks.breakTrail(i);
   }
 
-  // snow: every wheel presses a track into the snow
-  const cover = weather.v.cover;
-  tracks.material.opacity = clamp((cover - 0.15) * 2, 0, 1);
-  if (cover > 0.2 && !car.airborne && car.speed > 0.3) {
-    for (let i = 0; i < car.wheels.length; i++) {
-      car.wheelWorld(_wp, i);
-      world.road.query(_wp.x, _wp.z, _tq);
-      _wp.y = world.terrain.ground(_wp.x, _wp.z, _tq);
-      tracks.add(i, _wp.x, _wp.y, _wp.z, 1, car.tireWidth);
-    }
-  } else for (let i = 0; i < 4; i++) tracks.breakTrail(i);
-
+  // drift smoke: the player's chosen style; rivals puff plain cloud smoke at half rate
   if (sliding) {
-    const style = settings.smoke;
-    puffAcc += dt * (12 + Math.abs(car.driftAngle) * 40) * clamp(car.speed / 14, 0.4, 1.3) * smoke.rate(style);
-    while (puffAcc >= 1) {
-      puffAcc -= 1;
-      car.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);
-      smoke.emit(style, _wp.x, _wp.y, _wp.z, car.vx, car.vz, Math.abs(car.driftAngle), sky.night);
+    const style = k === 0 ? settings.smoke : 'cloud';
+    a.puff += dt * (12 + Math.abs(c.driftAngle) * 40) * clamp(c.speed / 14, 0.4, 1.3) * (k ? 0.5 : 1) * smoke.rate(style);
+    while (a.puff >= 1) {
+      a.puff -= 1;
+      c.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);
+      smoke.emit(style, _wp.x, _wp.y, _wp.z, c.vx, c.vz, Math.abs(c.driftAngle), sky.night);
       // in snow, drifting also throws up powder
-      if (cover > 0.4 && Math.random() < 0.6) smoke.dust(_wp.x, _wp.y, _wp.z, car.vx, car.vz, _snowDust);
+      if (cover > 0.4 && Math.random() < 0.6) smoke.dust(_wp.x, _wp.y, _wp.z, c.vx, c.vz, _snowDust);
     }
-  } else puffAcc = 0;
+  } else a.puff = 0;
 
-  if (car.offroad && !car.airborne && car.speed > 3) {
-    dustAcc += dt * clamp(car.speed / 16, 0, 1) * 18;
-    const b = BIOMES[world.terrain.biomeIndex(car.x, car.z)];
-    _dust.set(b.dirt).lerp(_snowDust, clamp(cover * 1.4, 0, 1));
-    while (dustAcc >= 1) {
-      dustAcc -= 1;
-      car.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);
-      smoke.dust(_wp.x, _wp.y, _wp.z, car.vx, car.vz, _dust);
+  // drift-turbo sparks under the rear wheels, colored by charge level (race mode)
+  const lvl = c.drifting ? c.chargeLevel : c.botCharge || 0;
+  if (lvl > 0 && !c.airborne && c.speed > 5) {
+    a.spark += dt * (lvl === 3 ? 60 : 40);
+    const col = CHARGE_COLORS[lvl];
+    while (a.spark >= 1) {
+      a.spark -= 1;
+      c.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);
+      const side = (Math.random() - 0.5) * 5;
+      _spk.copy(col).offsetHSL(0, 0, (Math.random() - 0.3) * 0.2);
+      sparks.spawn(
+        _wp.x, _wp.y + 0.06, _wp.z,
+        c.vx * 0.55 + Math.cos(c.yaw) * side, 1.5 + Math.random() * 2.5, c.vz * 0.55 - Math.sin(c.yaw) * side,
+        0.05 + Math.random() * 0.05, 0.22 + Math.random() * 0.2, _spk,
+      );
     }
-  } else dustAcc = 0;
+  } else a.spark = 0;
 
+  // boost embers out of the exhaust
+  if (c.boost > 0) {
+    a.ember += dt * 50;
+    const bc = BOOST_COLORS[c.boostKind] || BOOST_COLORS[2];
+    const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
+    while (a.ember >= 1) {
+      a.ember -= 1;
+      const tip = c.pipes[Math.random() < 0.5 ? 0 : c.pipes.length - 1];
+      _ex.set(c.x + co * tip.x + s * (tip.z - 0.05), c.y + tip.y + 0.02, c.z - s * tip.x + co * (tip.z - 0.05));
+      _spk.set(Math.random() < 0.4 ? bc.core : bc.flame);
+      sparks.spawn(
+        _ex.x, _ex.y, _ex.z,
+        c.vx * 0.6 - s * (3 + Math.random() * 3) + (Math.random() - 0.5), 0.6 + Math.random() * 1.2, c.vz * 0.6 - co * (3 + Math.random() * 3) + (Math.random() - 0.5),
+        (0.07 + Math.random() * 0.07) * c.flameSize, 0.18 + Math.random() * 0.18, _spk, -2,
+      );
+    }
+  } else a.ember = 0;
+
+  // dirt / grass / snow dust, and mud splashes
+  if ((c.offroad || c.mud > 0.15 || (world.isRace && world.style === 'dirt')) && !c.airborne && c.speed > 3) {
+    const mud = c.mud > 0.15;
+    a.dust += dt * clamp(c.speed / 16, 0, 1) * (mud ? 34 : c.offroad ? 18 : 7) * (k ? 0.5 : 1);
+    if (mud) _dust.set(world.def.ground.mud || '#5A3F2A');
+    else if (world.isRace) world.dustColor(_dust);
+    else _dust.set(BIOMES[world.terrain.biomeIndex(c.x, c.z)].dirt).lerp(_snowDust, clamp(cover * 1.4, 0, 1));
+    while (a.dust >= 1) {
+      a.dust -= 1;
+      c.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);
+      puffs.spawn(
+        _wp.x, _wp.y + 0.1, _wp.z,
+        c.vx * 0.15 + (Math.random() - 0.5), (mud ? 1.2 : 0.4) + Math.random() * 0.6, c.vz * 0.15 + (Math.random() - 0.5),
+        (mud ? 0.22 : 0.18) + Math.random() * 0.18, (mud ? 0.5 : 0.6) + Math.random() * 0.4, _dust,
+      );
+    }
+  } else a.dust = 0;
+}
+
+function updateEffects(dt) {
+  updateCarEffects(car, 0, dt, true);
+  raceCars.forEach((c, i) => {
+    const d2 = (c.x - camera.position.x) ** 2 + (c.z - camera.position.z) ** 2;
+    updateCarEffects(c, i + 1, dt, d2 < 90 * 90);
+  });
+  tracks.material.opacity = clamp((snowCover() - 0.15) * 2, 0, 1);
   skids.update(dt);
   tracks.update(dt);
   smoke.update(dt, camera.position, sky.night);
+  puffs.update(dt, camera.position);
+  sparks.update(dt);
+}
+
+// player car events: turbo, tricks
+function carEvents() {
+  for (const e of car.events) {
+    if (state !== 'play') continue;
+    if (e.type === 'charge') audio.charge(e.level);
+    else if (e.type === 'boost') {
+      const lvl = typeof e.kind === 'number' ? e.kind : e.kind === 'pad' ? 2 : 2;
+      audio.boost(lvl);
+      shake = Math.max(shake, 0.04 + lvl * 0.02);
+      if (e.kind === 2) ui.popup('super turbo!', 'boost', 'small');
+      else if (e.kind === 3) ui.popup('ultra turbo!', 'boost', 'best');
+      else if (e.kind === 'pad') ui.note('boost pad!');
+    } else if (e.type === 'trick') {
+      audio.trick();
+    } else if (e.type === 'land') {
+      audio.land();
+      ui.popup(e.tricks > 1 ? `trick x${e.tricks}!` : 'trick!', 'boost', e.tricks > 1 ? 'best' : 'small');
+      if (!race) score.total += 250 * e.tricks;
+    }
+  }
+  car.events.length = 0;
+  for (const c of raceCars) c.events.length = 0;
 }
 
 // ---- main loop ----------------------------------------------------------------------------
 
 let last = performance.now();
 let acc = 0;
+const carHits = [];
 const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
 function handleActions() {
-  if (input.take('blur') && state === 'play') setPause(true);
-  if (state === 'title') {
+  if (input.take('blur') && state === 'play' && !onlineRace) setPause(true);
+  if (state === 'title' && garageOpen) {
+    if (input.take('pause') || input.take('start') || input.take('padA')) openGarage(false);
+  } else if (state === 'title') {
     if (input.take('start') || input.take('padA')) startPlay();
   } else if (state === 'play') {
-    if (input.take('pause')) setPause(true);
-    if (input.take('reset')) {
+    if (input.take('pause')) setPause(!onlineMenu);
+    if (input.take('reset') && (!race || race.started)) {
       resetCar();
-      ui.note('back on the road');
+      ui.note(race ? 'back on the track' : 'back on the road');
     }
     if (input.take('cruise')) {
-      cruise = !cruise;
-      ui.note(cruise ? 'cruise on. steer any time' : 'cruise off');
+      if (race) ui.note('no cruise control in a race!');
+      else {
+        cruise = !cruise;
+        ui.note(cruise ? 'cruise on. steer any time' : 'cruise off');
+      }
     }
+    if (race && resultsShown && !onlineRace && (input.take('start') || input.take('padA'))) startRace(world.def.key);
   } else if (state === 'pause') {
     if (input.take('pause')) setPause(false);
   }
@@ -670,15 +1521,35 @@ function handleActions() {
   input.take('start');
 }
 
-const debug = { driver: null }; // test hook: debug.driver(car, road) -> input
+// test hooks: debug.driver(car, road) -> input; debug.fastForward(seconds) runs a race without drawing
+const debug = {
+  driver: null,
+  fastForward(seconds) {
+    if (!race) return;
+    for (let t = 0; t < seconds; t += 1 / 60) {
+      stepRace(1 / 60);
+      for (const c of [car, ...raceCars]) c.events.length = 0;
+      if (race.phase === 'done') break;
+    }
+  },
+};
 
 function driveInput() {
   const raw = input.poll();
   if (debug.driver && state === 'play') return debug.driver(car, world.road);
-  if (state === 'title') return autopilot(14);
-  if (state !== 'play') return IDLE;
+  // title: cruise along. in the garage: pull over (unless mid-ramp) so you can look the car over
+  if (state === 'title') return autopilot(garageOpen && car.rampT <= 0 && !car.airborne ? 0 : 14);
+  if (state !== 'play' || onlineMenu) return IDLE;
+  // online and tabbed away: autopilot holds the wheel so the car isn't a parked obstacle
+  if (onlineRace && race && document.hidden && race.started) {
+    const me = race.player;
+    return me.driver.drive(1 / 30, { racers: race.racers, self: me, traffic: world.traffic });
+  }
   // touch: gas is automatic (eases off at a comfy speed) unless braking
-  if (touchMode && !raw.brake && raw.throttle === 0) raw.throttle = car.speed < 21 ? 1 : car.drifting ? 0.7 : 0.25;
+  if (touchMode && !raw.brake && raw.throttle === 0) {
+    if (race) raw.throttle = 1;
+    else raw.throttle = car.speed < 21 ? 1 : car.drifting ? 0.7 : 0.25;
+  }
   if (!cruise) return raw;
   const ap = autopilot(19);
   // player input overrides the autopilot axis by axis
@@ -691,12 +1562,48 @@ function driveInput() {
   };
 }
 
+// one frame of race simulation (all racers); returns the player's hardest hit
+function stepRace(dt) {
+  let impact = 0;
+  const raw = driveInput();
+  const R = race.racers;
+  // other players (and, on a guest, the bots) move from network updates
+  if (onlineRace) online.tick(dt, race, world);
+  const inputs = R.map((r) => {
+    const i = race.inputFor(r, raw, dt);
+    return { throttle: i.throttle, brake: i.brake, steer: i.steer, handbrake: i.handbrake };
+  });
+  const cars = R.map((r) => r.car);
+  const fixed = R.map((r) => r.puppet || !!r.gone);
+  const me = R.indexOf(race.player);
+  acc += dt;
+  let n = 0;
+  while (acc >= STEP && n < 12) {
+    for (let k = 0; k < cars.length; k++) {
+      if (fixed[k]) continue;
+      cars[k].step(STEP, inputs[k], world);
+      const hit = world.collideCar(cars[k]);
+      if (R[k].isPlayer) impact = Math.max(impact, hit);
+      world.checkPads(cars[k]);
+    }
+    world.collideCars(cars, carHits, fixed);
+    impact = Math.max(impact, carHits[me] * 0.6);
+    acc -= STEP;
+    n++;
+  }
+  if (n >= 12) acc = 0;
+  race.update(dt);
+  world.update(dt, car.x, car.z, car.q.index ?? 0, 2);
+  return impact;
+}
+
 function loop(now) {
   requestAnimationFrame(loop);
   let dt = (now - last) / 1000;
   last = now;
   if (!(dt > 0)) dt = 1 / 60;
   dt = Math.min(dt, 0.1);
+  online.pump(); // keep the line to the room alive, even while a track is loading
   if (state === 'rebuilding') {
     post.render(dt);
     return;
@@ -712,7 +1619,10 @@ function loop(now) {
 
   let impact = 0;
   let cones = 0;
-  if (simulating) {
+  if (simulating && race) {
+    impact = stepRace(dt);
+    updateEffects(dt);
+  } else if (simulating) {
     const inp = driveInput();
     acc += dt;
     let n = 0;
@@ -731,7 +1641,7 @@ function loop(now) {
   }
 
   // fell in a lake or wandered off too far: hop back to the road
-  if (simulating && (car.y < TERRAIN.waterLevel + 0.15 || car.q.dist > 140)) {
+  if (simulating && !race && (car.y < TERRAIN.waterLevel + 0.15 || car.q.dist > 140)) {
     resetCar();
     if (state === 'play') ui.note(car.q.dist > 140 ? 'a bit lost. back to the road' : 'splash! back to the road');
   }
@@ -745,6 +1655,28 @@ function loop(now) {
       shake = Math.min(0.35, shake + impact * 0.03);
     }
     for (let i = 0; i < cones; i++) audio.tok();
+  }
+  carEvents();
+  if (state === 'play' && race) {
+    raceEvents();
+    const p = race.player;
+    ui.updateRace({
+      track: world.def.name,
+      lap: p.lap,
+      laps: race.laps,
+      time: p.finished ? p.finishTime : race.t,
+      bestLap: p.bestLap,
+      place: p.place,
+      count: race.racers.length,
+      standings: race.standings(),
+    });
+    ui.turbo(car.drifting ? car.chargeLevel : 0, car.boost > 0);
+    ui.updateHud({
+      score: score.total, best: score.best, km: score.km, speed: car.speed * 3.6, biome: '', weather: '', cruise: false, dt,
+      drift: { active: false, chain: 0, mult: 1, idleFrac: 0 },
+    });
+  } else if (state === 'play') {
+    ui.turbo(car.drifting ? car.chargeLevel : 0, car.boost > 0);
     const ev = score.update(dt, car, { crash: impact > 4.5, cones });
     for (const e of ev) {
       if (e.type === 'bank') {
@@ -801,13 +1733,44 @@ function loop(now) {
   applyWeather(dt);
   const gloom = Math.max(sky.night, weather.v.overcast * 0.55);
   car.updateVisual(dt, world, gloom);
+  for (const c of raceCars) c.updateVisual(dt, world, gloom);
+  if (world.setNight) world.setNight(gloom);
   placeCamera(dt);
+  if (onlineRace && race && (state === 'play' || state === 'pause')) updateNameTags();
   sky.update(dt, camera, car.root.position);
   if (cloudMat) cloudMat.emissiveIntensity = 0.3 * (1 - sky.night) * (1 - weather.v.overcast * 0.8);
   post.setNight(gloom);
-  if (state === 'play' || state === 'pause') minimap.draw(car, world, cam.yaw);
+  if ((state === 'play' || state === 'pause') && race) minimap.drawRace(world.track, race.racers);
+  else if (state === 'play' || state === 'pause') minimap.draw(car, world, cam.yaw);
   audio.updateCar(car, dt, state === 'play');
   post.render(dt);
+}
+
+const _tagV = new THREE.Vector3();
+const _tags = [];
+function updateNameTags() {
+  _tags.length = 0;
+  const w = innerWidth;
+  const h = innerHeight;
+  for (const r of race.racers) {
+    if (r.isPlayer) continue;
+    const c = r.car;
+    const d = Math.hypot(c.x - camera.position.x, c.z - camera.position.z);
+    _tagV.set(c.x, c.y + 1.45, c.z).project(camera);
+    // people are tagged from far away, bots only up close (so a bunched pack stays readable)
+    const range = r.human ? 120 : 28;
+    const visible = !r.gone && c.root.visible && d < range && _tagV.z < 1 && Math.abs(_tagV.x) < 1.1 && Math.abs(_tagV.y) < 1.1;
+    _tags.push({
+      id: r.id || r.name,
+      name: r.away ? `${r.name} (away)` : r.name,
+      paint: r.paint,
+      visible,
+      x: ((_tagV.x + 1) / 2) * w,
+      y: ((1 - _tagV.y) / 2) * h,
+      alpha: clamp(1.4 - d / (r.human ? 100 : 30), 0.3, 1),
+    });
+  }
+  ui.updateTags(_tags);
 }
 
 function DRIFT_LEVEL(points) {
@@ -857,4 +1820,15 @@ window.minidrift = {
   setPause,
   newRoad,
   setCruise: (on) => (cruise = on),
+  get race() {
+    return race;
+  },
+  online,
+  startRace,
+  quitToMenu,
+  get mode() {
+    return mode;
+  },
+  openGarage,
+  garage,
 };
