@@ -7,7 +7,8 @@ A tiny, chill, endless low-poly drifting game that runs in your browser.
 - An endless road with sweepers and tight hairpins, and a new road every time
 - Five areas that blend into each other: Clover Meadow, Sakura Hills, Maple Ridge, Frosty Pass, Lavender Coast
 - Drift chains with a multiplier, and cones to knock over
-- Weather: clear, rain, storm, snow, fog, or auto
+- Two rides (a coupe and a mini pickup truck), paint colors, rainbow underglow and drift smoke styles (cloud, rainbow, flame, sakura, sparkle, hearts)
+- Weather: clear, rain, storm, snow (it sticks, and your wheels leave tracks), fog, or auto
 - Times of day, three camera modes, tilt-shift miniature look, a generative lofi radio
 - Keyboard, gamepad and touch controls
 

@@ -192,7 +192,7 @@ export class Weather {
     v.grip = damp(v.grip, T.grip, 0.5 * k, dt);
     // the road gets wet fast and dries slowly; snow piles up slowly and melts a bit faster
     v.wet = damp(v.wet, Math.max(T.wetT, Math.min(1, v.rain)), (T.wetT > v.wet ? 0.5 : 0.08) * k, dt);
-    v.cover = damp(v.cover, T.coverT, (T.coverT > v.cover ? 0.07 : 0.12) * k, dt);
+    v.cover = damp(v.cover, T.coverT, (T.coverT > v.cover ? 0.12 : 0.1) * k, dt);
     this.snapNext = false;
 
     // lightning (storms only)

@@ -3,6 +3,21 @@
 import { PAINTS, VIBES } from './config.js';
 import { tierFor } from './score.js';
 import { WEATHERS } from './weather.js';
+import { SMOKES } from './effects.js';
+
+export const GLOWS = [
+  { key: 'off', name: 'no underglow' },
+  { key: 'rainbow', name: 'rainbow' },
+  { key: '#ff5fd2', name: 'pink' },
+  { key: '#3ee6ff', name: 'cyan' },
+  { key: '#9b6bff', name: 'purple' },
+  { key: '#8cff5a', name: 'lime' },
+  { key: '#ffa63d', name: 'orange' },
+];
+export const RIDES = [
+  { key: 'car', name: 'coupe' },
+  { key: 'truck', name: 'truck' },
+];
 
 const $ = (s) => document.querySelector(s);
 const fmt = (n) => Math.floor(n).toLocaleString('en-US');
@@ -67,6 +82,43 @@ export class UI {
         box.appendChild(b);
       }
     }
+    const segFill = (sel, list, fn) => {
+      for (const box of document.querySelectorAll(sel)) {
+        for (const it of list) {
+          const b = document.createElement('button');
+          b.textContent = it.name;
+          b.dataset.v = it.key;
+          b.addEventListener('click', () => fn(it.key));
+          box.appendChild(b);
+        }
+      }
+    };
+    segFill('[data-rides]', RIDES, (k) => h.onVehicle(k));
+    segFill('[data-smokes]', SMOKES, (k) => h.onSmoke(k));
+    for (const box of document.querySelectorAll('[data-glows]')) {
+      for (const g of GLOWS) {
+        const b = document.createElement('button');
+        b.className = 'swatch';
+        if (g.key === 'off') b.classList.add('glow-off');
+        else if (g.key === 'rainbow') b.classList.add('glow-rainbow');
+        else b.style.background = g.key;
+        b.title = g.name;
+        b.setAttribute('aria-label', g.name);
+        b.dataset.v = g.key;
+        b.addEventListener('click', () => h.onGlow(g.key));
+        box.appendChild(b);
+      }
+    }
+    // tabs: each card switches its own panels
+    for (const tabs of document.querySelectorAll('[data-tabs]')) {
+      const card = tabs.parentElement;
+      for (const b of tabs.querySelectorAll('button')) {
+        b.addEventListener('click', () => {
+          for (const o of tabs.querySelectorAll('button')) o.classList.toggle('on', o === b);
+          for (const panel of card.querySelectorAll('[data-panel]')) panel.classList.toggle('hidden', panel.dataset.panel !== b.dataset.tab);
+        });
+      }
+    }
     $('#btn-start').addEventListener('click', () => h.onStart());
     $('#btn-resume').addEventListener('click', () => h.onResume());
     $('#btn-newroad').addEventListener('click', () => h.onNewRoad());
@@ -80,6 +132,13 @@ export class UI {
     // keep keyboard focus off buttons so space/arrows go to the car
     document.addEventListener('click', (e) => {
       if (e.target.closest('button')) e.target.closest('button').blur();
+    });
+  }
+
+  setRideAvailable(key, ok) {
+    document.querySelectorAll(`[data-rides] button[data-v="${key}"]`).forEach((b) => {
+      b.disabled = !ok;
+      b.title = ok ? '' : 'model missing';
     });
   }
 
@@ -110,6 +169,9 @@ export class UI {
     mark('[data-swatches] .swatch', s.paint);
     mark('[data-vibes] button', s.autoCycle ? '__none' : s.vibe);
     mark('[data-weathers] button', s.weather);
+    mark('[data-rides] button', s.vehicle);
+    mark('[data-glows] .swatch', s.glow);
+    mark('[data-smokes] button', s.smoke);
     mark('#seg-cycle button', s.autoCycle ? 'on' : 'off');
     mark('#seg-cam button', s.camera);
     mark('#seg-tilt button', s.tilt);

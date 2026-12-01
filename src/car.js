@@ -34,8 +34,48 @@ function spring(state, target, k, c, dt) {
   return state.x;
 }
 
+// Underglow: an additive glow on the ground under the car (rainbow cycles around the car)
+const GLOW_VERT = /* glsl */ `
+varying vec2 vP;
+void main() {
+  vP = vec2(position.x, -position.z);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const GLOW_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uRainbow;
+uniform float uIntensity;
+uniform vec3 uColor;
+uniform vec2 uHalf;
+uniform vec2 uPlane;
+varying vec2 vP;
+vec3 hsv(vec3 c) {
+  vec3 p = abs(fract(c.xxx + vec3(1.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0);
+  return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
+}
+void main() {
+  vec2 q = abs(vP) - uHalf;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
+  float glow = exp(-max(d, 0.0) * 4.2) * (d < 0.0 ? mix(0.5, 1.0, smoothstep(-0.4, 0.0, d)) : 1.0);
+  vec2 e = uPlane - abs(vP);
+  glow *= smoothstep(0.0, 0.45, min(e.x, e.y));
+  vec3 col = uColor;
+  if (uRainbow > 0.5) col = hsv(vec3(fract(atan(vP.x, vP.y) / 6.2831853 + uTime * 0.22), 0.8, 1.0));
+  gl_FragColor = vec4(col * glow * uIntensity, 1.0);
+}`;
+
+// Shared snow-on-the-roof amount for every vehicle (set from the weather)
+export const carSnow = { value: 0 };
+
+// Per-vehicle feel (multipliers on CAR). Every vehicle is free; these only change the character.
+export const VEHICLES = {
+  car: { name: 'car', top: 1, accel: 1, grip: 1, drift: 1, bounce: 1 },
+  truck: { name: 'truck', top: 0.95, accel: 0.94, grip: 0.95, drift: 1.12, bounce: 1.5 },
+};
+
 export class Car {
-  constructor(gltfRoot) {
+  constructor(gltfRoot, profile = VEHICLES.car) {
+    this.p = { ...VEHICLES.car, ...profile };
     this.root = new THREE.Group();
     this.tilt = new THREE.Group();
     this.lean = new THREE.Group();
@@ -47,6 +87,40 @@ export class Car {
     if (gltfRoot) this._setupModel(gltfRoot);
     else this._fallbackModel();
 
+    // body size (for lights, underglow and the camera)
+    const bb = new THREE.Box3().setFromObject(this.lean);
+    this.length = bb.max.z - bb.min.z;
+    this.width = bb.max.x - bb.min.x;
+    this.height = bb.max.y;
+    this.noseZ = bb.max.z;
+    this.wheelBase = Math.max(0.8, this.frontZ - this.rearZ);
+
+    const glowGeo = new THREE.PlaneGeometry(this.width + 1.8, this.length + 1.8).rotateX(-Math.PI / 2);
+    this.glowMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uRainbow: { value: 1 },
+        uIntensity: { value: 0 },
+        uColor: { value: new THREE.Color('#ff5fd2') },
+        uHalf: { value: new THREE.Vector2(this.width * 0.42, this.length * 0.42) },
+        uPlane: { value: new THREE.Vector2(this.width / 2 + 0.9, this.length / 2 + 0.9) },
+      },
+      vertexShader: GLOW_VERT,
+      fragmentShader: GLOW_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      polygonOffset: true,
+      polygonOffsetFactor: -4,
+      polygonOffsetUnits: -4,
+    });
+    this.glow = new THREE.Mesh(glowGeo, this.glowMat);
+    this.glow.position.set(0, 0.04, (bb.max.z + bb.min.z) / 2);
+    this.glow.renderOrder = 1;
+    this.glow.visible = false;
+    this.tilt.add(this.glow);
+    this.glowMode = 'off';
+
     this.root.traverse((o) => {
       if (o.isMesh) {
         o.castShadow = true;
@@ -54,9 +128,12 @@ export class Car {
       }
     });
 
+    this.glow.castShadow = false;
+    this.glow.receiveShadow = false;
+
     // headlights (intensity 0 by day; never removed so shaders don't recompile)
     this.headlight = new THREE.SpotLight('#FFE9C4', 0, 42, 0.7, 0.6, 1.1);
-    this.headlight.position.set(0, 0.45, 0.9);
+    this.headlight.position.set(0, Math.min(0.55, this.height * 0.5), this.noseZ - 0.05);
     this.headlight.target.position.set(0, -0.6, 12);
     this.root.add(this.headlight, this.headlight.target);
 
@@ -99,7 +176,7 @@ export class Car {
   }
 
   _setupModel(src) {
-    const carNode = src.getObjectByName('Car') || src;
+    const carNode = src.getObjectByName('Car') || src.getObjectByName('Truck') || src;
     carNode.updateMatrixWorld(true);
     const inv = new THREE.Matrix4().copy(carNode.matrixWorld).invert();
     const body = carNode.getObjectByName('Body');
@@ -114,6 +191,7 @@ export class Car {
         if (name === 'Paint') {
           c.roughness = 0.32;
           c.metalness = 0.12;
+          addSnow(c);
           this.mats.paint.push(c);
         } else if (name === 'HeadLight') {
           c.emissive = new THREE.Color('#FFF1D2');
@@ -174,7 +252,8 @@ export class Car {
       this.tilt.add(pivot);
       const box = new THREE.Box3().setFromObject(spinner);
       const radius = Math.max(0.1, (box.max.y - box.min.y) / 2);
-      this.wheels.push({ pivot, spinner, front: name.includes('F'), left: name.endsWith('L'), radius, pos });
+      const tw = Math.min(0.32, Math.max(0.12, box.max.x - box.min.x));
+      this.wheels.push({ pivot, spinner, front: name.includes('F'), left: name.endsWith('L'), radius, pos, tw });
     }
     this._measure();
   }
@@ -210,6 +289,32 @@ export class Car {
     this.rearWheels = rears.length ? rears : this.wheels;
     const xs = this.wheels.map((w) => Math.abs(w.pos.x));
     this.halfTrack = xs.length ? Math.max(...xs) : 0.5;
+    this.tireWidth = this.wheels.reduce((a, w) => Math.max(a, w.tw || 0.2), 0.12) * 0.9;
+  }
+
+  // 'off', 'rainbow' or a hex color
+  setGlow(mode) {
+    this.glowMode = mode;
+    this.glow.visible = mode !== 'off';
+    this.glowMat.uniforms.uRainbow.value = mode === 'rainbow' ? 1 : 0;
+    if (mode !== 'off' && mode !== 'rainbow') this.glowMat.uniforms.uColor.value.set(mode);
+  }
+
+  // take over position and motion from another vehicle (switching rides mid-drive)
+  copyStateFrom(o) {
+    for (const k of ['x', 'z', 'y', 'vy', 'vyG', 'lastG', 'yaw', 'vx', 'vz', 'w', 'steer', 'drifting', 'calm', 'phiPrev', 'phiDot',
+      'pitch', 'roll', 'slopeF', 'offroad', 'driftAngle', 'speed', 'vF', 'airborne', 'surfaceGrip', 'hardSteer']) this[k] = o[k];
+    this.q = { ...o.q };
+  }
+
+  dispose() {
+    this.root.removeFromParent();
+    this.root.traverse((o) => {
+      if (!o.isMesh) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) m.dispose();
+    });
+    this.glow.geometry.dispose();
   }
 
   setPaint(hex) {
@@ -251,9 +356,10 @@ export class Car {
     const driftAngle = speed > 1 ? -Math.atan2(vL, Math.max(0.5, Math.abs(vF))) : 0;
     this.driftAngle = driftAngle;
 
-    const topSpeed = this.offroad ? CAR.offTop : CAR.topSpeed;
+    const P = this.p;
+    const topSpeed = (this.offroad ? CAR.offTop : CAR.topSpeed) * P.top;
     const steerAngle = (this.steer * CAR.steerMax) / (1 + speed * 0.05);
-    let wGrip = (vF * Math.tan(steerAngle)) / CAR.wheelBase;
+    let wGrip = (vF * Math.tan(steerAngle)) / this.wheelBase;
     const demand = Math.abs(wGrip) * speed;
     const wMax = (CAR.maxLat * (0.4 + 0.6 * this.surfaceGrip)) / Math.max(speed, 0.5);
     wGrip = clamp(wGrip, -wMax, wMax);
@@ -278,13 +384,13 @@ export class Car {
     // grip blending
     let gripT = this.offroad ? CAR.gripOff : CAR.gripRoad;
     if (this.drifting) gripT = inp.handbrake ? CAR.gripHandbrake : CAR.gripDrift * (this.offroad ? 0.8 : 1);
-    gripT *= this.surfaceGrip; // weather: rain and snow make everything slipperier
+    gripT *= this.surfaceGrip * P.grip; // weather: rain and snow make everything slipperier
     this.grip = this.grip > gripT ? damp(this.grip, gripT, 14, dt) : damp(this.grip, gripT, this.drifting ? 3 : 2.4, dt);
 
     // yaw
     if (this.drifting) {
       // steering picks the drift angle (nose into the corner); the yaw rate chases it smoothly
-      const reach = inp.handbrake ? 1.0 : CAR.driftAngle + CAR.driftThrottleAngle * thrIn;
+      const reach = (inp.handbrake ? 1.0 : CAR.driftAngle + CAR.driftThrottleAngle * thrIn) * P.drift;
       const angT = clamp(this.steer, -1, 1) * reach;
       let wT = this.phiDot + CAR.driftAngleRate * (angT - driftAngle);
       const lim = 1.05;
@@ -300,7 +406,7 @@ export class Car {
     let aF = 0;
     if (thr > 0 && vF < topSpeed) {
       const r = Math.max(0, vF) / topSpeed;
-      aF += CAR.accel * thr * (1 - r * r * 0.8) * (this.drifting ? 1.08 : 1);
+      aF += CAR.accel * P.accel * thr * (1 - r * r * 0.8) * (this.drifting ? 1.08 : 1);
     }
     if (brk > 0) {
       if (vF > 0.6) aF -= CAR.brake * brk;
@@ -402,8 +508,9 @@ export class Car {
     this.tilt.rotation.set(-this.pitch, 0, this.roll, 'YXZ');
 
     // bouncy toy suspension
-    const lp = spring(this.leanP, clamp(this.aLong * 0.0065, -0.07, 0.07), 140, 10, dt);
-    const lr = spring(this.leanR, clamp(this.aLat * 0.0105, -0.1, 0.1), 140, 10, dt);
+    const bo = this.p.bounce;
+    const lp = spring(this.leanP, clamp(this.aLong * 0.0065 * bo, -0.07 * bo, 0.07 * bo), 140 / bo, 10 / bo, dt);
+    const lr = spring(this.leanR, clamp(this.aLat * 0.0105 * bo, -0.1 * bo, 0.1 * bo), 140 / bo, 10 / bo, dt);
     this.lean.rotation.set(-lp, 0, lr);
     this.lean.position.y = Math.abs(lr) * 0.05;
 
@@ -420,6 +527,21 @@ export class Car {
     for (const m of this.mats.tail) m.emissiveIntensity = damp(m.emissiveIntensity, 0.5 + night * 1.2 + brake * 2.5, 16, dt);
     for (const m of this.mats.head) m.emissiveIntensity = 0.18 + night * 3.2;
     this.headlight.intensity = night * 70;
+
+    if (this.glow.visible) {
+      const u = this.glowMat.uniforms;
+      u.uTime.value += dt;
+      u.uIntensity.value = 0.55 + night * 1.3;
+    }
+  }
+
+  wheelWorld(out, i) {
+    const w = this.wheels[i % this.wheels.length];
+    out.set(w.pos.x, 0, w.pos.z).applyAxisAngle(_Y, this.yaw);
+    out.x += this.x;
+    out.z += this.z;
+    out.y = this.y;
+    return out;
   }
 
   rearWheelWorld(out, i) {
@@ -433,3 +555,22 @@ export class Car {
 }
 
 const _Y = new THREE.Vector3(0, 1, 0);
+
+// snow settles on upward-facing paint (roof, hood) when it's snowing
+function addSnow(mat) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uSnow = carSnow;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uSnow;`)
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+      if (uSnow > 0.001) {
+        vec3 wN = inverseTransformDirection(normal, viewMatrix);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), uSnow * smoothstep(0.6, 0.9, wN.y));
+      }`,
+      );
+  };
+  mat.customProgramCacheKey = () => 'minidrift-car-snow';
+}

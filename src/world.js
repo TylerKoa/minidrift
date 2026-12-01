@@ -10,6 +10,38 @@ import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js';
 import { mulberry32, hashInts, clamp } from './noise.js';
 
 const CELL = 8;
+
+// Snow layer shader patch. strength = max coverage, patch = how much noise breaks it up.
+function addSnow(mat, snowU, strength, patch, key) {
+  mat.onBeforeCompile = (sh) => {
+    sh.uniforms.uSnow = snowU;
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+uniform float uSnow;
+float snowHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float snowNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(snowHash(i), snowHash(i + vec2(1.0, 0.0)), f.x), mix(snowHash(i + vec2(0.0, 1.0)), snowHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}`)
+      .replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>
+        if (uSnow > 0.001) {
+          vec3 wN = inverseTransformDirection(normal, viewMatrix);
+          float cover = uSnow * ${strength.toFixed(2)} * smoothstep(0.45, 0.8, wN.y);
+          if (${patch.toFixed(2)} > 0.0) {
+            vec3 wP = (inverse(viewMatrix) * vec4(-vViewPosition, 1.0)).xyz;
+            float n = snowNoise(wP.xz * 0.7) * 0.65 + snowNoise(wP.xz * 2.3) * 0.35;
+            cover *= 1.0 - ${patch.toFixed(2)} * smoothstep(0.35, 0.8, n);
+          }
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 1.0), cover);
+        }`,
+      );
+  };
+  mat.customProgramCacheKey = () => `minidrift-snow-${key}`;
+}
 const cellKey = (ix, iz) => ix * 73856093 + iz * 19349663;
 
 export class World {
@@ -31,25 +63,12 @@ export class World {
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     });
 
-    // snow cover: whitens upward-facing terrain and props (driven by weather)
+    // snow cover: whitens upward-facing terrain, props and the road (driven by weather).
+    // The road gets a patchy, slightly greyer layer so it still reads as a road and tracks show.
     this.snowU = { value: 0 };
-    const snowU = this.snowU;
-    this.mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uSnow = snowU;
-      sh.fragmentShader = sh.fragmentShader
-        .replace('#include <common>', `#include <common>
-uniform float uSnow;`)
-        .replace(
-          '#include <normal_fragment_maps>',
-          `#include <normal_fragment_maps>
-          if (uSnow > 0.001) {
-            vec3 wN = inverseTransformDirection(normal, viewMatrix);
-            float cover = uSnow * smoothstep(0.45, 0.8, wN.y);
-            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 1.0), cover);
-          }`,
-        );
-    };
-    this.mat.customProgramCacheKey = () => 'minidrift-snowcover';
+    addSnow(this.mat, this.snowU, 1.0, 0.0, 'terrain');
+    addSnow(this.roadMat, this.snowU, 0.9, 0.35, 'road');
+    addSnow(this.lineMat, this.snowU, 0.75, 0.35, 'line');
 
     this.terrainChunks = new Map();
     this.propChunks = new Map();
@@ -410,6 +429,8 @@ uniform float uSnow;`)
     this.roadMat.color.setScalar(1 - 0.32 * wet);
     this.lineMat.roughness = 0.7 - 0.4 * wet;
     this.snowU.value = cover;
+    // snowy asphalt isn't shiny
+    this.roadMat.roughness = Math.max(this.roadMat.roughness, 0.5 + 0.4 * cover);
   }
 
   // Remove everything this world added to the scene (used for "new road").

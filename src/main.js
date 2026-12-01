@@ -5,10 +5,10 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
 import { World } from './world.js';
 import { PropLibrary } from './props.js';
-import { Car } from './car.js';
+import { Car, VEHICLES, carSnow } from './car.js';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
-import { Skids, Puffs } from './effects.js';
+import { Skids, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js';
 import { DriftScore, tierFor } from './score.js';
@@ -24,7 +24,7 @@ const BEST_KEY = 'minidrift.best';
 
 // ---- settings -----------------------------------------------------------------------------
 
-const DEFAULTS = { paint: 'chicane', vibe: 'golden', weather: 'auto', autoCycle: false, camera: 'chase', tilt: 1, musicVol: 0.6, sfxVol: 0.8, music: true };
+const DEFAULTS = { vehicle: 'car', glow: 'rainbow', smoke: 'cloud', paint: 'chicane', vibe: 'golden', weather: 'auto', autoCycle: false, camera: 'chase', tilt: 1, musicVol: 0.6, sfxVol: 0.8, music: true };
 function loadSettings() {
   try {
     const s = JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}');
@@ -90,7 +90,9 @@ const post = new Post(renderer, scene, camera);
 post.setSize(innerWidth, innerHeight, renderer.getPixelRatio());
 
 const skids = new Skids(scene);
-const puffs = new Puffs(scene);
+const smoke = new DriftSmoke(scene);
+// tracks pressed into snow: bluish grey, long lasting, faded by the amount of snow cover
+const tracks = new Skids(scene, 6000, { tint: '#7E8AA3', hold: 40, fade: 20, minSeg: 0.5, alpha: 0.55 });
 const audio = new AudioSystem();
 audio.musicOn = settings.music;
 audio.setMusicVolume(settings.musicVol);
@@ -172,6 +174,32 @@ const ui = new UI({
     audio.setMusicVolume(v);
     saveSettings();
   },
+  onVehicle: (key) => {
+    if (!rides[key]) return;
+    settings.vehicle = key;
+    switchVehicle(key);
+    audio.start();
+    audio.click();
+    saveSettings();
+    ui.sync(settings);
+  },
+  onGlow: (key) => {
+    settings.glow = key;
+    applyPaint();
+    audio.start();
+    audio.click();
+    saveSettings();
+    ui.sync(settings);
+  },
+  onSmoke: (key) => {
+    settings.smoke = key;
+    audio.start();
+    audio.click();
+    saveSettings();
+    ui.sync(settings);
+    // little preview puff so you see the style right away
+    if (car) for (let i = 0; i < 6; i++) smoke.emit(key, car.x, car.y + 0.3, car.z, car.vx, car.vz, 0.6, sky.night);
+  },
   onWeather: (key) => {
     settings.weather = key;
     weather.setMode(key, biomeKey());
@@ -195,7 +223,30 @@ window.addEventListener('keydown', wake);
 
 function applyPaint() {
   const p = PAINTS.find((x) => x.key === settings.paint) || PAINTS[0];
-  if (car) car.setPaint(p.color);
+  if (!car) return;
+  car.setPaint(p.color);
+  car.setGlow(settings.glow || 'off');
+}
+
+// vehicles: GLB scenes kept as templates; each spawn gets its own clone
+const rides = { car: null, truck: null };
+function makeVehicle(key) {
+  const k = rides[key] ? key : 'car';
+  return new Car(rides[k] ? rides[k].clone(true) : null, VEHICLES[k]);
+}
+function switchVehicle(key) {
+  const old = car;
+  car = makeVehicle(key);
+  scene.add(car.root);
+  if (old) {
+    car.copyStateFrom(old);
+    old.dispose();
+  }
+  applyPaint();
+  car.updateVisual(0.016, world, sky.night);
+  skids.breakTrail(0);
+  skids.breakTrail(1);
+  for (let i = 0; i < 4; i++) tracks.breakTrail(i);
 }
 
 // ---- loading ------------------------------------------------------------------------------
@@ -249,11 +300,20 @@ let cloudMat = null;
 
 async function boot() {
   ui.setLoading(0.04);
-  const [carRoot, propsRoot] = await Promise.all([loadGLB('./assets/models/car.glb'), loadGLB('./assets/models/props.glb')]);
+  const [carRoot, truckRoot, propsRoot] = await Promise.all([
+    loadGLB('./assets/models/car.glb'),
+    loadGLB('./assets/models/truck.glb'),
+    loadGLB('./assets/models/props.glb'),
+  ]);
   ui.setLoading(0.2);
+  rides.car = carRoot;
+  rides.truck = truckRoot;
+  ui.setRideAvailable('truck', !!truckRoot);
+  if (!rides[settings.vehicle]) settings.vehicle = 'car';
+  ui.sync(settings);
 
   lib = new PropLibrary(propsRoot);
-  car = new Car(carRoot);
+  car = makeVehicle(settings.vehicle);
   scene.add(car.root);
   applyPaint();
 
@@ -299,6 +359,7 @@ function applyWeather(dt) {
   sky.setWeather(v);
   world.setWeather(v.wet, v.cover);
   car.surfaceGrip = v.grip;
+  carSnow.value = v.cover * 0.9;
   if (cloudMat) cloudMat.color.copy(_cloudC.setScalar(1 - 0.3 * v.overcast));
   audio.updateWeather(v, car.speed);
   // thunder rolls in a moment after each flash
@@ -358,6 +419,7 @@ async function newRoad() {
   await frame();
   world.dispose();
   skids.clear();
+  tracks.clear();
   score.km = 0;
   score._reset();
   const seed = (Math.random() * 1e9) >>> 0;
@@ -379,6 +441,7 @@ function resetCar() {
   car.resetTo(world.road, idx);
   skids.breakTrail(0);
   skids.breakTrail(1);
+  for (let i = 0; i < 4; i++) tracks.breakTrail(i);
   car.step(STEP, { throttle: 0, brake: 0, steer: 0, handbrake: false }, world);
 }
 
@@ -446,7 +509,8 @@ function placeCamera(dt, snap = false) {
   } else {
     const s = Math.sin(cam.yaw);
     const co = Math.cos(cam.yaw);
-    _desired.set(car.x - s * c.dist, car.y + c.height, car.z - co * c.dist);
+    const tall = clamp(car.height / 0.96, 1, 1.35);
+    _desired.set(car.x - s * c.dist * (0.6 + 0.4 * tall), car.y + c.height * tall, car.z - co * c.dist * (0.6 + 0.4 * tall));
     _lookT.set(car.x + s * c.ahead, car.y + c.lookY, car.z + co * c.ahead);
     fovT = c.fov + (settings.camera === 'far' ? speed * 0.06 : speed * 0.32);
     band = c.band;
@@ -502,10 +566,9 @@ function placeCamera(dt, snap = false) {
 // ---- effects ------------------------------------------------------------------------------
 
 const _wp = new THREE.Vector3();
-const smokeDay = new THREE.Color('#F4F1EC');
-const smokeNight = new THREE.Color('#8A90A8');
-const _smoke = new THREE.Color();
 const _dust = new THREE.Color();
+const _snowDust = new THREE.Color('#F4F7FC');
+const _tq = {};
 let puffAcc = 0;
 let dustAcc = 0;
 
@@ -520,38 +583,44 @@ function updateEffects(dt) {
     } else skids.breakTrail(i);
   }
 
+  // snow: every wheel presses a track into the snow
+  const cover = weather.v.cover;
+  tracks.material.opacity = clamp((cover - 0.15) * 2, 0, 1);
+  if (cover > 0.2 && !car.airborne && car.speed > 0.3) {
+    for (let i = 0; i < car.wheels.length; i++) {
+      car.wheelWorld(_wp, i);
+      world.road.query(_wp.x, _wp.z, _tq);
+      _wp.y = world.terrain.ground(_wp.x, _wp.z, _tq);
+      tracks.add(i, _wp.x, _wp.y, _wp.z, 1, car.tireWidth);
+    }
+  } else for (let i = 0; i < 4; i++) tracks.breakTrail(i);
+
   if (sliding) {
-    puffAcc += dt * (12 + Math.abs(car.driftAngle) * 40) * clamp(car.speed / 14, 0.4, 1.3);
-    _smoke.copy(smokeDay).lerp(smokeNight, sky.night * 0.8);
+    const style = settings.smoke;
+    puffAcc += dt * (12 + Math.abs(car.driftAngle) * 40) * clamp(car.speed / 14, 0.4, 1.3) * smoke.rate(style);
     while (puffAcc >= 1) {
       puffAcc -= 1;
       car.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);
-      const sz = 0.16 + Math.random() * 0.2 + Math.abs(car.driftAngle) * 0.12;
-      puffs.spawn(
-        _wp.x + (Math.random() - 0.5) * 0.2, _wp.y + 0.12, _wp.z + (Math.random() - 0.5) * 0.2,
-        car.vx * 0.25 + (Math.random() - 0.5) * 1.2, 0.5 + Math.random() * 0.6, car.vz * 0.25 + (Math.random() - 0.5) * 1.2,
-        sz, 0.8 + Math.random() * 0.6, _smoke,
-      );
+      smoke.emit(style, _wp.x, _wp.y, _wp.z, car.vx, car.vz, Math.abs(car.driftAngle), sky.night);
+      // in snow, drifting also throws up powder
+      if (cover > 0.4 && Math.random() < 0.6) smoke.dust(_wp.x, _wp.y, _wp.z, car.vx, car.vz, _snowDust);
     }
   } else puffAcc = 0;
 
   if (car.offroad && !car.airborne && car.speed > 3) {
     dustAcc += dt * clamp(car.speed / 16, 0, 1) * 18;
     const b = BIOMES[world.terrain.biomeIndex(car.x, car.z)];
-    _dust.set(b.dirt);
+    _dust.set(b.dirt).lerp(_snowDust, clamp(cover * 1.4, 0, 1));
     while (dustAcc >= 1) {
       dustAcc -= 1;
       car.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);
-      puffs.spawn(
-        _wp.x, _wp.y + 0.1, _wp.z,
-        car.vx * 0.15 + (Math.random() - 0.5), 0.4 + Math.random() * 0.4, car.vz * 0.15 + (Math.random() - 0.5),
-        0.18 + Math.random() * 0.18, 0.6 + Math.random() * 0.4, _dust,
-      );
+      smoke.dust(_wp.x, _wp.y, _wp.z, car.vx, car.vz, _dust);
     }
   } else dustAcc = 0;
 
   skids.update(dt);
-  puffs.update(dt, camera.position);
+  tracks.update(dt);
+  smoke.update(dt, camera.position, sky.night);
 }
 
 // ---- main loop ----------------------------------------------------------------------------
@@ -735,7 +804,6 @@ function loop(now) {
   placeCamera(dt);
   sky.update(dt, camera, car.root.position);
   if (cloudMat) cloudMat.emissiveIntensity = 0.3 * (1 - sky.night) * (1 - weather.v.overcast * 0.8);
-  puffs.material.emissiveIntensity = 0.25 * (1 - sky.night * 0.8);
   post.setNight(gloom);
   if (state === 'play' || state === 'pause') minimap.draw(car, world, cam.yaw);
   audio.updateCar(car, dt, state === 'play');
@@ -782,6 +850,7 @@ window.minidrift = {
   score,
   audio,
   weather,
+  smoke,
   debug,
   settings,
   startPlay,

@@ -39,17 +39,37 @@
         <div class="logo"><span class="l1">mini</span><span class="l2">drift</span></div>
         <p class="tag">a tiny, chill, endless drive</p>
         <button id="btn-start" class="btn big">start driving</button>
-        <div class="opt">
-          <span class="lbl">paint</span>
-          <div class="swatches" data-swatches></div>
+        <div class="seg tabs" data-tabs>
+          <button data-tab="garage" class="on">garage</button>
+          <button data-tab="world">world</button>
         </div>
-        <div class="opt">
-          <span class="lbl">vibe</span>
-          <div class="seg" data-vibes></div>
+        <div class="tab-panel" data-panel="garage">
+          <div class="opt">
+            <span class="lbl">ride</span>
+            <div class="seg" data-rides></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">paint</span>
+            <div class="swatches" data-swatches></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">underglow</span>
+            <div class="swatches" data-glows></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">smoke</span>
+            <div class="seg" data-smokes></div>
+          </div>
         </div>
-        <div class="opt">
-          <span class="lbl">weather</span>
-          <div class="seg" data-weathers></div>
+        <div class="tab-panel hidden" data-panel="world">
+          <div class="opt">
+            <span class="lbl">vibe</span>
+            <div class="seg" data-vibes></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">weather</span>
+            <div class="seg" data-weathers></div>
+          </div>
         </div>
         <div class="keys">
           <span><b>WASD</b> drive</span>
@@ -127,48 +147,71 @@
           <h2>paused</h2>
           <button id="btn-resume" class="btn">resume</button>
         </div>
-        <div class="opt">
-          <span class="lbl">paint</span>
-          <div class="swatches" data-swatches></div>
+        <div class="seg tabs" data-tabs>
+          <button data-tab="garage" class="on">garage</button>
+          <button data-tab="world">world</button>
+          <button data-tab="options">options</button>
         </div>
-        <div class="opt">
-          <span class="lbl">vibe</span>
-          <div class="seg" data-vibes></div>
-        </div>
-        <div class="opt">
-          <span class="lbl">weather</span>
-          <div class="seg" data-weathers></div>
-        </div>
-        <div class="opt">
-          <span class="lbl">day cycle</span>
-          <div class="seg" id="seg-cycle">
-            <button data-v="off">off</button>
-            <button data-v="on">on</button>
+        <div class="tab-panel" data-panel="garage">
+          <div class="opt">
+            <span class="lbl">ride</span>
+            <div class="seg" data-rides></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">paint</span>
+            <div class="swatches" data-swatches></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">underglow</span>
+            <div class="swatches" data-glows></div>
+          </div>
+          <div class="opt">
+            <span class="lbl">smoke</span>
+            <div class="seg" data-smokes></div>
           </div>
         </div>
-        <div class="opt">
-          <span class="lbl">camera</span>
-          <div class="seg" id="seg-cam">
-            <button data-v="chase">chase</button>
-            <button data-v="far">diorama</button>
-            <button data-v="low">low</button>
+        <div class="tab-panel hidden" data-panel="world">
+          <div class="opt">
+            <span class="lbl">vibe</span>
+            <div class="seg" data-vibes></div>
           </div>
-        </div>
-        <div class="opt">
-          <span class="lbl">tilt-shift</span>
-          <div class="seg" id="seg-tilt">
-            <button data-v="0">off</button>
-            <button data-v="1">soft</button>
-            <button data-v="2">strong</button>
+          <div class="opt">
+            <span class="lbl">weather</span>
+            <div class="seg" data-weathers></div>
           </div>
+          <div class="opt">
+              <span class="lbl">day cycle</span>
+              <div class="seg" id="seg-cycle">
+                <button data-v="off">off</button>
+                <button data-v="on">on</button>
+              </div>
+            </div>
         </div>
-        <div class="opt">
-          <span class="lbl">music</span>
-          <input type="range" id="vol-music" min="0" max="1" step="0.05" />
-        </div>
-        <div class="opt">
-          <span class="lbl">sounds</span>
-          <input type="range" id="vol-sfx" min="0" max="1" step="0.05" />
+        <div class="tab-panel hidden" data-panel="options">
+          <div class="opt">
+              <span class="lbl">camera</span>
+              <div class="seg" id="seg-cam">
+                <button data-v="chase">chase</button>
+                <button data-v="far">diorama</button>
+                <button data-v="low">low</button>
+              </div>
+            </div>
+          <div class="opt">
+              <span class="lbl">tilt-shift</span>
+              <div class="seg" id="seg-tilt">
+                <button data-v="0">off</button>
+                <button data-v="1">soft</button>
+                <button data-v="2">strong</button>
+              </div>
+            </div>
+          <div class="opt">
+              <span class="lbl">music</span>
+              <input type="range" id="vol-music" min="0" max="1" step="0.05" />
+            </div>
+          <div class="opt">
+              <span class="lbl">sounds</span>
+              <input type="range" id="vol-sfx" min="0" max="1" step="0.05" />
+            </div>
         </div>
         <div class="pause-foot">
           <button id="btn-newroad" class="btn ghost">new road</button>
