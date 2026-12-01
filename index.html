@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
+    <title>Mini Drift</title>
+    <meta name="description" content="A tiny, chill, endless low-poly drifting game. Cruise forever, slide through corners, change the weather." />
+    <meta property="og:title" content="Mini Drift" />
+    <meta property="og:description" content="A tiny, chill, endless low-poly drifting game. Cruise forever, slide through corners, change the weather." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://tylerkoa.github.io/minidrift/" />
+    <meta property="og:image" content="https://tylerkoa.github.io/minidrift/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#ff7a59" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="./style.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "three": "./vendor/three/build/three.module.js",
+          "three/addons/": "./vendor/three/addons/"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+
+    <div id="loading" class="screen">
+      <div class="load-card">
+        <div class="logo small"><span class="l1">mini</span><span class="l2">drift</span></div>
+        <div class="load-text">building a tiny world<span class="dots"><i>.</i><i>.</i><i>.</i></span></div>
+        <div class="load-bar"><i id="load-fill"></i></div>
+      </div>
+    </div>
+
+    <div id="title" class="screen hidden">
+      <div class="title-card">
+        <div class="logo"><span class="l1">mini</span><span class="l2">drift</span></div>
+        <p class="tag">a tiny, chill, endless drive</p>
+        <button id="btn-start" class="btn big">start driving</button>
+        <div class="opt">
+          <span class="lbl">paint</span>
+          <div class="swatches" data-swatches></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">vibe</span>
+          <div class="seg" data-vibes></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">weather</span>
+          <div class="seg" data-weathers></div>
+        </div>
+        <div class="keys">
+          <span><b>WASD</b> drive</span>
+          <span><b>space</b> drift</span>
+          <span><b>T</b> cruise</span>
+          <span><b>C</b> camera</span>
+          <span><b>M</b> music</span>
+          <span><b>esc</b> menu</span>
+        </div>
+      </div>
+      <div class="title-foot" id="title-foot">gamepad works too. new road every time.</div>
+    </div>
+
+    <div id="hud" class="hidden">
+      <div class="hud-tl">
+        <div class="chip biome" id="biome-chip">Clover Meadow</div>
+        <div class="chip small" id="dist">0.0 km</div>
+        <div class="chip small weather-chip" id="weather-chip">clear</div>
+        <div class="chip small cruise hidden" id="cruise-chip">cruise on</div>
+      </div>
+      <div class="hud-tr">
+        <div class="score-card">
+          <span class="k">score</span>
+          <span class="v" id="score">0</span>
+          <span class="best">best drift <b id="best">0</b></span>
+        </div>
+        <div class="minimap"><canvas id="minimap"></canvas><span class="mm-key"><i class="t"></i>tight <i class="m"></i>bend</span></div>
+      </div>
+      <div id="drift" class="drift">
+        <div class="drift-word" id="drift-word">drift</div>
+        <div class="drift-row">
+          <span class="drift-pts" id="drift-pts">0</span>
+          <span class="drift-mult" id="drift-mult">x1</span>
+        </div>
+        <div class="drift-bar"><i id="drift-bar"></i></div>
+      </div>
+      <div class="hud-br">
+        <div class="speed">
+          <svg viewBox="0 0 120 70" class="gauge">
+            <path class="g-bg" d="M10 62 A50 50 0 0 1 110 62" />
+            <path class="g-fg" id="gauge-fg" d="M10 62 A50 50 0 0 1 110 62" />
+          </svg>
+          <div class="spd"><span id="spd">0</span><small>km/h</small></div>
+        </div>
+      </div>
+      <div class="hud-bl" id="hints">
+        <span><b>space</b> drift</span>
+        <span><b>R</b> back to road</span>
+        <span><b>T</b> cruise</span>
+        <span><b>C</b> camera</span>
+        <span><b>M</b> music</span>
+        <span><b>H</b> hide hud</span>
+      </div>
+    </div>
+
+    <div id="toast" class="toast"><span class="t-small">now entering</span><span class="t-big" id="toast-big">Clover Meadow</span></div>
+    <div id="popups"></div>
+    <div id="note" class="note"></div>
+
+    <div id="touch" class="touch hidden">
+      <div class="t-left">
+        <button data-t="left" aria-label="steer left"><svg viewBox="0 0 24 24"><path d="M15 5 8 12l7 7" /></svg></button>
+        <button data-t="right" aria-label="steer right"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7" /></svg></button>
+      </div>
+      <div class="t-right">
+        <button data-t="brake">brake</button>
+        <button data-t="drift" class="t-drift">drift</button>
+      </div>
+      <button class="t-menu" data-t="menu">menu</button>
+    </div>
+
+    <div id="pause" class="screen hidden">
+      <div class="pause-card">
+        <div class="pause-head">
+          <h2>paused</h2>
+          <button id="btn-resume" class="btn">resume</button>
+        </div>
+        <div class="opt">
+          <span class="lbl">paint</span>
+          <div class="swatches" data-swatches></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">vibe</span>
+          <div class="seg" data-vibes></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">weather</span>
+          <div class="seg" data-weathers></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">day cycle</span>
+          <div class="seg" id="seg-cycle">
+            <button data-v="off">off</button>
+            <button data-v="on">on</button>
+          </div>
+        </div>
+        <div class="opt">
+          <span class="lbl">camera</span>
+          <div class="seg" id="seg-cam">
+            <button data-v="chase">chase</button>
+            <button data-v="far">diorama</button>
+            <button data-v="low">low</button>
+          </div>
+        </div>
+        <div class="opt">
+          <span class="lbl">tilt-shift</span>
+          <div class="seg" id="seg-tilt">
+            <button data-v="0">off</button>
+            <button data-v="1">soft</button>
+            <button data-v="2">strong</button>
+          </div>
+        </div>
+        <div class="opt">
+          <span class="lbl">music</span>
+          <input type="range" id="vol-music" min="0" max="1" step="0.05" />
+        </div>
+        <div class="opt">
+          <span class="lbl">sounds</span>
+          <input type="range" id="vol-sfx" min="0" max="1" step="0.05" />
+        </div>
+        <div class="pause-foot">
+          <button id="btn-newroad" class="btn ghost">new road</button>
+          <div class="keys">
+            <span><b>WASD</b> drive</span>
+            <span><b>S</b> brake / reverse</span>
+            <span><b>space</b> drift</span>
+            <span><b>R</b> back to road</span>
+            <span><b>T</b> cruise</span>
+            <span><b>C</b> camera</span>
+            <span><b>M</b> music</span>
+            <span><b>H</b> hide hud</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="error" class="screen hidden"><div class="load-card"><b>Something went wrong.</b><pre id="error-text"></pre></div></div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

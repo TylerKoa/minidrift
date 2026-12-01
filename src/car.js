@@ -1,0 +1,435 @@
+// The tiny Z car: arcade drift physics + visuals (wheels, suspension lean, lights).
+//
+// Physics idea: velocity and heading are separate. Lateral velocity (in the car's frame) decays
+// with "grip". Grip is high normally and drops a lot while drifting, so the nose can point into
+// the corner while the car slides. In a drift, steering adds yaw relative to the direction of
+// travel, so steering into the corner deepens the angle and steering out of it straightens up.
+
+import * as THREE from 'three';
+import { ROAD } from './config.js';
+import { clamp, approach, damp, wrapAngle } from './noise.js';
+
+export const CAR = {
+  wheelBase: 1.08,
+  topSpeed: 31.5,
+  offTop: 18,
+  reverseTop: 7,
+  accel: 14.5,
+  brake: 20,
+  steerMax: 0.62,
+  maxLat: 13,
+  gripRoad: 7.2,
+  gripOff: 3.6,
+  gripDrift: 1.3,
+  gripHandbrake: 0.7,
+  driftAngle: 0.68, // drift angle (rad) at full steer, off throttle
+  driftThrottleAngle: 0.22, // extra angle with full throttle
+  driftAngleRate: 3.0, // how fast the nose swings toward the target angle
+  driftKeep: 0.5, // share of lost sideways speed turned back into forward speed
+};
+
+function spring(state, target, k, c, dt) {
+  state.v += (k * (target - state.x) - c * state.v) * dt;
+  state.x += state.v * dt;
+  return state.x;
+}
+
+export class Car {
+  constructor(gltfRoot) {
+    this.root = new THREE.Group();
+    this.tilt = new THREE.Group();
+    this.lean = new THREE.Group();
+    this.root.add(this.tilt);
+    this.tilt.add(this.lean);
+    this.wheels = [];
+    this.mats = { paint: [], head: [], tail: [] };
+
+    if (gltfRoot) this._setupModel(gltfRoot);
+    else this._fallbackModel();
+
+    this.root.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+
+    // headlights (intensity 0 by day; never removed so shaders don't recompile)
+    this.headlight = new THREE.SpotLight('#FFE9C4', 0, 42, 0.7, 0.6, 1.1);
+    this.headlight.position.set(0, 0.45, 0.9);
+    this.headlight.target.position.set(0, -0.6, 12);
+    this.root.add(this.headlight, this.headlight.target);
+
+    // state
+    this.x = 0;
+    this.z = 0;
+    this.y = 0;
+    this.vy = 0;
+    this.vyG = 0;
+    this.lastG = 0;
+    this.yaw = 0;
+    this.vx = 0;
+    this.vz = 0;
+    this.w = 0;
+    this.steer = 0;
+    this.drifting = false;
+    this.grip = CAR.gripRoad;
+    this.calm = 0;
+    this.hardSteer = 0;
+    this.surfaceGrip = 1;
+    this.phiPrev = 0;
+    this.phiDot = 0;
+    this.pitch = 0;
+    this.roll = 0;
+    this.slopeF = 0;
+    this.leanP = { x: 0, v: 0 };
+    this.leanR = { x: 0, v: 0 };
+    this.aLong = 0;
+    this.aLat = 0;
+    this.offroad = false;
+    this.driftAngle = 0;
+    this.speed = 0;
+    this.vF = 0;
+    this.steerVis = 0;
+    this.braking = false;
+    this.throttle = 0;
+    this.airborne = false;
+    this.q = {};
+    this._q2 = {};
+  }
+
+  _setupModel(src) {
+    const carNode = src.getObjectByName('Car') || src;
+    carNode.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(carNode.matrixWorld).invert();
+    const body = carNode.getObjectByName('Body');
+    const wheelNames = ['Wheel_FL', 'Wheel_FR', 'Wheel_RL', 'Wheel_RR'];
+
+    // clone materials so recoloring never touches the cached GLTF
+    const matCache = new Map();
+    const claim = (m) => {
+      if (!matCache.has(m)) {
+        const c = m.clone();
+        const name = (m.name || '').replace(/\.\d+$/, '');
+        if (name === 'Paint') {
+          c.roughness = 0.32;
+          c.metalness = 0.12;
+          this.mats.paint.push(c);
+        } else if (name === 'HeadLight') {
+          c.emissive = new THREE.Color('#FFF1D2');
+          c.emissiveIntensity = 0.6;
+          this.mats.head.push(c);
+        } else if (name === 'TailLight') {
+          c.emissive = new THREE.Color('#FF2A3A');
+          c.emissiveIntensity = 0.6;
+          this.mats.tail.push(c);
+        } else if (name === 'Glass') {
+          c.roughness = 0.12;
+          c.metalness = 0.3;
+        }
+        matCache.set(m, c);
+      }
+      return matCache.get(m);
+    };
+    const remat = (obj) =>
+      obj.traverse((o) => {
+        if (o.isMesh) o.material = Array.isArray(o.material) ? o.material.map(claim) : claim(o.material);
+      });
+
+    const placeIn = (obj, parent) => {
+      const m = new THREE.Matrix4().multiplyMatrices(inv, obj.matrixWorld);
+      obj.removeFromParent();
+      m.decompose(obj.position, obj.quaternion, obj.scale);
+      parent.add(obj);
+    };
+
+    if (body) {
+      remat(body);
+      placeIn(body, this.lean);
+    }
+    // everything else that isn't a wheel also rides on the body
+    for (const child of [...carNode.children]) {
+      if (child === body || wheelNames.includes(child.name)) continue;
+      remat(child);
+      placeIn(child, this.lean);
+    }
+    for (const name of wheelNames) {
+      const wheel = carNode.getObjectByName(name);
+      if (!wheel) continue;
+      remat(wheel);
+      const m = new THREE.Matrix4().multiplyMatrices(inv, wheel.matrixWorld);
+      const pos = new THREE.Vector3();
+      const quat = new THREE.Quaternion();
+      const scl = new THREE.Vector3();
+      m.decompose(pos, quat, scl);
+      wheel.removeFromParent();
+      wheel.position.set(0, 0, 0);
+      wheel.quaternion.copy(quat);
+      wheel.scale.copy(scl);
+      const pivot = new THREE.Object3D();
+      pivot.position.copy(pos);
+      const spinner = new THREE.Object3D();
+      pivot.add(spinner);
+      spinner.add(wheel);
+      this.tilt.add(pivot);
+      const box = new THREE.Box3().setFromObject(spinner);
+      const radius = Math.max(0.1, (box.max.y - box.min.y) / 2);
+      this.wheels.push({ pivot, spinner, front: name.includes('F'), left: name.endsWith('L'), radius, pos });
+    }
+    this._measure();
+  }
+
+  _fallbackModel() {
+    const paint = new THREE.MeshStandardMaterial({ color: '#F2B33D', roughness: 0.35, flatShading: true });
+    this.mats.paint.push(paint);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.38, 1.95), paint);
+    body.position.y = 0.42;
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.3, 0.8), new THREE.MeshStandardMaterial({ color: '#1E2A3A', flatShading: true }));
+    cab.position.set(0, 0.74, -0.2);
+    this.lean.add(body, cab);
+    const tire = new THREE.MeshStandardMaterial({ color: '#26262A', flatShading: true });
+    const geo = new THREE.CylinderGeometry(0.23, 0.23, 0.2, 12).rotateZ(Math.PI / 2);
+    for (const [x, z, front, left] of [[0.5, 0.62, true, true], [-0.5, 0.62, true, false], [0.5, -0.62, false, true], [-0.5, -0.62, false, false]]) {
+      const pivot = new THREE.Object3D();
+      pivot.position.set(x, 0.23, z);
+      const spinner = new THREE.Object3D();
+      spinner.add(new THREE.Mesh(geo, tire));
+      pivot.add(spinner);
+      this.tilt.add(pivot);
+      this.wheels.push({ pivot, spinner, front, left, radius: 0.23, pos: pivot.position.clone() });
+    }
+    this._measure();
+  }
+
+  _measure() {
+    const fronts = this.wheels.filter((w) => w.front);
+    const rears = this.wheels.filter((w) => !w.front);
+    const avgZ = (arr) => arr.reduce((a, w) => a + w.pos.z, 0) / Math.max(1, arr.length);
+    this.frontZ = fronts.length ? avgZ(fronts) : 0.62;
+    this.rearZ = rears.length ? avgZ(rears) : -0.62;
+    this.rearWheels = rears.length ? rears : this.wheels;
+    const xs = this.wheels.map((w) => Math.abs(w.pos.x));
+    this.halfTrack = xs.length ? Math.max(...xs) : 0.5;
+  }
+
+  setPaint(hex) {
+    for (const m of this.mats.paint) m.color.set(hex);
+  }
+
+  resetTo(road, index) {
+    const p = road.pointAt(index);
+    this.x = p.x;
+    this.z = p.z;
+    this.yaw = p.h;
+    this.vx = this.vz = this.w = 0;
+    this.vy = 0;
+    this.vyG = 0;
+    this.steer = 0;
+    this.drifting = false;
+    this.grip = CAR.gripRoad;
+    this.phiPrev = p.h;
+    this.phiDot = 0;
+    this.y = -1e9; // snaps to ground on next step
+    this.lastG = null;
+  }
+
+  step(dt, inp, world) {
+    const terrain = world.terrain;
+    const q = world.road.query(this.x, this.z, this.q);
+    this.offroad = q.dist > ROAD.halfWidth + 0.7;
+
+    // steering input smoothing (faster return to center)
+    const st = inp.steer;
+    const rate = st === 0 || Math.sign(st) !== Math.sign(this.steer) ? 7.5 : 4.4;
+    this.steer = approach(this.steer, st, rate * dt);
+
+    const s = Math.sin(this.yaw);
+    const c = Math.cos(this.yaw);
+    let vF = this.vx * s + this.vz * c;
+    let vL = this.vx * c - this.vz * s;
+    const speed = Math.hypot(this.vx, this.vz);
+    const driftAngle = speed > 1 ? -Math.atan2(vL, Math.max(0.5, Math.abs(vF))) : 0;
+    this.driftAngle = driftAngle;
+
+    const topSpeed = this.offroad ? CAR.offTop : CAR.topSpeed;
+    const steerAngle = (this.steer * CAR.steerMax) / (1 + speed * 0.05);
+    let wGrip = (vF * Math.tan(steerAngle)) / CAR.wheelBase;
+    const demand = Math.abs(wGrip) * speed;
+    const wMax = (CAR.maxLat * (0.4 + 0.6 * this.surfaceGrip)) / Math.max(speed, 0.5);
+    wGrip = clamp(wGrip, -wMax, wMax);
+
+    // drift state machine: handbrake + steer starts one; so does throwing it into a corner
+    // (full steer held for a moment at speed with throttle or a brake stab)
+    if (Math.abs(this.steer) > 0.85 && (inp.throttle > 0.5 || inp.brake > 0.3)) this.hardSteer += dt;
+    else this.hardSteer = 0;
+    if (!this.drifting) {
+      if (inp.handbrake && speed > 6 && vF > 0 && Math.abs(this.steer) > 0.15) this._startDrift(1);
+      else if (vF > 12.5 && this.hardSteer > 0.24 && demand > CAR.maxLat * 1.2) this._startDrift(0.6);
+    } else {
+      if (speed < 4 || vF < 0.5) this.drifting = false;
+      else if (Math.abs(driftAngle) < 0.1 && !inp.handbrake) {
+        this.calm += dt;
+        if (this.calm > 0.45) this.drifting = false;
+      } else this.calm = 0;
+    }
+
+    const thrIn = inp.throttle;
+
+    // grip blending
+    let gripT = this.offroad ? CAR.gripOff : CAR.gripRoad;
+    if (this.drifting) gripT = inp.handbrake ? CAR.gripHandbrake : CAR.gripDrift * (this.offroad ? 0.8 : 1);
+    gripT *= this.surfaceGrip; // weather: rain and snow make everything slipperier
+    this.grip = this.grip > gripT ? damp(this.grip, gripT, 14, dt) : damp(this.grip, gripT, this.drifting ? 3 : 2.4, dt);
+
+    // yaw
+    if (this.drifting) {
+      // steering picks the drift angle (nose into the corner); the yaw rate chases it smoothly
+      const reach = inp.handbrake ? 1.0 : CAR.driftAngle + CAR.driftThrottleAngle * thrIn;
+      const angT = clamp(this.steer, -1, 1) * reach;
+      let wT = this.phiDot + CAR.driftAngleRate * (angT - driftAngle);
+      const lim = 1.05;
+      if (Math.abs(driftAngle) > lim) wT -= (driftAngle - Math.sign(driftAngle) * lim) * 6;
+      this.w = damp(this.w, wT, 8, dt);
+    } else {
+      this.w = damp(this.w, wGrip, speed < 3 ? 6 : 11, dt);
+    }
+
+    // longitudinal
+    const thr = inp.throttle;
+    const brk = inp.brake;
+    let aF = 0;
+    if (thr > 0 && vF < topSpeed) {
+      const r = Math.max(0, vF) / topSpeed;
+      aF += CAR.accel * thr * (1 - r * r * 0.8) * (this.drifting ? 1.08 : 1);
+    }
+    if (brk > 0) {
+      if (vF > 0.6) aF -= CAR.brake * brk;
+      else if (vF > -CAR.reverseTop) aF -= 7 * brk;
+    }
+    if (inp.handbrake) aF -= Math.sign(vF) * (this.drifting ? 3.2 : 9);
+    aF -= Math.sign(vF) * (0.35 + 0.0016 * vF * vF + (this.offroad ? 1.6 : 0));
+    if (vF > topSpeed) aF -= (vF - topSpeed) * 1.5;
+    aF -= 9.8 * this.slopeF * 0.75;
+    const vFn = vF + aF * dt;
+    if (thr === 0 && Math.sign(vFn) !== Math.sign(vF) && Math.abs(vF) < 1.2) vF = 0;
+    else vF = vFn;
+
+    // lateral grip (part of the lost sideways speed is kept as forward speed while drifting)
+    // (capped so a drift can never add speed on its own)
+    const vLn = vL * Math.exp(-this.grip * dt);
+    if (this.drifting && vF > 0) vF += (Math.sqrt(vF * vF + vL * vL - vLn * vLn) - vF) * CAR.driftKeep;
+    vL = vLn;
+
+    const pvx = this.vx;
+    const pvz = this.vz;
+    this.vx = s * vF + c * vL;
+    this.vz = c * vF - s * vL;
+
+    const phi = Math.atan2(this.vx, this.vz);
+    if (speed > 1.5) this.phiDot = damp(this.phiDot, wrapAngle(phi - this.phiPrev) / dt, 18, dt);
+    else this.phiDot = damp(this.phiDot, 0, 18, dt);
+    this.phiPrev = phi;
+
+    this.yaw = wrapAngle(this.yaw + this.w * dt);
+    this.x += this.vx * dt;
+    this.z += this.vz * dt;
+
+    // accelerations for body lean (car frame)
+    const ax = (this.vx - pvx) / dt;
+    const az = (this.vz - pvz) / dt;
+    this.aLong = damp(this.aLong, ax * s + az * c, 10, dt);
+    this.aLat = damp(this.aLat, ax * c - az * s, 10, dt);
+
+    this.vF = vF;
+    this.speed = Math.hypot(this.vx, this.vz);
+    this.braking = brk > 0 && vF > 0.5;
+    this.throttle = thr;
+
+    // vertical: follow the ground, allow tiny hops over crests
+    world.road.query(this.x, this.z, q);
+    const g = terrain.ground(this.x, this.z, q);
+    if (this.lastG === null || this.y < -1e8) {
+      this.y = g;
+      this.vy = 0;
+      this.lastG = g;
+    }
+    this.vy -= 24 * dt;
+    this.y += this.vy * dt;
+    if (this.y <= g) {
+      this.vyG = damp(this.vyG, clamp((g - this.lastG) / dt, -8, 8), 14, dt);
+      this.y = g;
+      this.vy = Math.min(this.vyG, 3.5);
+      this.airborne = false;
+    } else {
+      this.airborne = this.y > g + 0.05;
+    }
+    this.lastG = g;
+  }
+
+  _startDrift(kick) {
+    this.drifting = true;
+    this.calm = 0;
+    this.w += Math.sign(this.steer || 1) * kick * 1.3;
+  }
+
+  updateVisual(dt, world, night) {
+    const terrain = world.terrain;
+    this.root.position.set(this.x, this.y, this.z);
+    this.root.rotation.y = this.yaw;
+
+    // terrain pitch / roll from four ground samples
+    const s = Math.sin(this.yaw);
+    const c = Math.cos(this.yaw);
+    const q2 = this._q2;
+    const sample = (ox, oz) => {
+      const x = this.x + ox;
+      const z = this.z + oz;
+      world.road.query(x, z, q2);
+      return terrain.ground(x, z, q2);
+    };
+    const fz = this.frontZ;
+    const rz = this.rearZ;
+    const ht = this.halfTrack;
+    const hf = sample(s * fz, c * fz);
+    const hb = sample(s * rz, c * rz);
+    const hl = sample(c * ht, -s * ht);
+    const hr = sample(-c * ht, s * ht);
+    const pitchT = Math.atan2(hf - hb, fz - rz);
+    const rollT = Math.atan2(hl - hr, ht * 2);
+    this.pitch = damp(this.pitch, pitchT, this.airborne ? 2 : 14, dt);
+    this.roll = damp(this.roll, rollT, this.airborne ? 2 : 14, dt);
+    this.slopeF = Math.sin(this.pitch);
+    this.tilt.rotation.set(-this.pitch, 0, this.roll, 'YXZ');
+
+    // bouncy toy suspension
+    const lp = spring(this.leanP, clamp(this.aLong * 0.0065, -0.07, 0.07), 140, 10, dt);
+    const lr = spring(this.leanR, clamp(this.aLat * 0.0105, -0.1, 0.1), 140, 10, dt);
+    this.lean.rotation.set(-lp, 0, lr);
+    this.lean.position.y = Math.abs(lr) * 0.05;
+
+    // wheels
+    const steerT = this.drifting ? clamp(-this.driftAngle * 0.9 + this.steer * 0.2, -0.6, 0.6) : (this.steer * CAR.steerMax) / (1 + this.speed * 0.05);
+    this.steerVis = damp(this.steerVis, steerT, 14, dt);
+    for (const w of this.wheels) {
+      w.spinner.rotation.x += (this.vF / w.radius) * dt;
+      if (w.front) w.pivot.rotation.y = this.steerVis;
+    }
+
+    // lights
+    const brake = this.braking ? 1 : 0;
+    for (const m of this.mats.tail) m.emissiveIntensity = damp(m.emissiveIntensity, 0.5 + night * 1.2 + brake * 2.5, 16, dt);
+    for (const m of this.mats.head) m.emissiveIntensity = 0.18 + night * 3.2;
+    this.headlight.intensity = night * 70;
+  }
+
+  rearWheelWorld(out, i) {
+    const w = this.rearWheels[i % this.rearWheels.length];
+    out.set(w.pos.x, 0, w.pos.z).applyAxisAngle(_Y, this.yaw);
+    out.x += this.x;
+    out.z += this.z;
+    out.y = this.y;
+    return out;
+  }
+}
+
+const _Y = new THREE.Vector3(0, 1, 0);

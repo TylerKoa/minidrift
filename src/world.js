@@ -1,0 +1,514 @@
+// Streams terrain chunks, road chunks and props around the car. Also owns colliders,
+// knockable cones, spinning windmills and the water plane.
+
+import * as THREE from 'three';
+import { ROAD, TERRAIN, BIOMES } from './config.js';
+import { Road } from './road.js';
+import { Terrain } from './terrain.js';
+import { MeshBuilder } from './meshbuilder.js';
+import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js';
+import { mulberry32, hashInts, clamp } from './noise.js';
+
+const CELL = 8;
+const cellKey = (ix, iz) => ix * 73856093 + iz * 19349663;
+
+export class World {
+  constructor(scene, seed, lib) {
+    this.scene = scene;
+    this.seed = seed;
+    this.lib = lib;
+    this.road = new Road(seed);
+    this.terrain = new Terrain(seed, this.road);
+    this.road.extendTo(1600);
+
+    this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
+    this.roadMat = new THREE.MeshStandardMaterial({
+      vertexColors: true, flatShading: true, roughness: 0.85, metalness: 0,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
+    });
+    this.lineMat = new THREE.MeshStandardMaterial({
+      vertexColors: true, flatShading: true, roughness: 0.7, metalness: 0,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
+    });
+
+    // snow cover: whitens upward-facing terrain and props (driven by weather)
+    this.snowU = { value: 0 };
+    const snowU = this.snowU;
+    this.mat.onBeforeCompile = (sh) => {
+      sh.uniforms.uSnow = snowU;
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', `#include <common>
+uniform float uSnow;`)
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>
+          if (uSnow > 0.001) {
+            vec3 wN = inverseTransformDirection(normal, viewMatrix);
+            float cover = uSnow * smoothstep(0.45, 0.8, wN.y);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.93, 0.95, 1.0), cover);
+          }`,
+        );
+    };
+    this.mat.customProgramCacheKey = () => 'minidrift-snowcover';
+
+    this.terrainChunks = new Map();
+    this.propChunks = new Map();
+    this.roadChunks = new Map();
+    this.grid = new Map();
+    this.windmills = [];
+    this.cones = [];
+
+    // shared dynamic geometries
+    this.coneGeo = lib.has('Cone') ? lib.geometry('Cone') : null;
+    this.bladeGeo = lib.has('Windmill_Blades') ? lib.geometry('Windmill_Blades') : null;
+    this.bladeOffset = new THREE.Vector3(0, 5.2, 0.9);
+    const wb = lib.props.Windmill_Blades;
+    const wbase = lib.props.Windmill_Base;
+    if (wb && wbase && wb.origin.distanceTo(wbase.origin) > 0.1) this.bladeOffset.copy(wb.origin).sub(wbase.origin);
+
+    // water
+    const wg = new THREE.PlaneGeometry(2600, 2600, 1, 1).rotateX(-Math.PI / 2);
+    this.waterMat = new THREE.MeshStandardMaterial({ color: '#62C4D8', roughness: 0.3, metalness: 0.05, flatShading: true });
+    this.water = new THREE.Mesh(wg, this.waterMat);
+    this.water.position.y = TERRAIN.waterLevel;
+    this.water.receiveShadow = true;
+    scene.add(this.water);
+
+    this._q = {};
+    this.time = 0;
+  }
+
+  // ---- colliders ------------------------------------------------------------------------
+
+  _addCollider(c, owner) {
+    const r = c.r + 0.1;
+    const minx = Math.min(c.x, c.bx ?? c.x) - r;
+    const maxx = Math.max(c.x, c.bx ?? c.x) + r;
+    const minz = Math.min(c.z, c.bz ?? c.z) - r;
+    const maxz = Math.max(c.z, c.bz ?? c.z) + r;
+    for (let ix = Math.floor(minx / CELL); ix <= Math.floor(maxx / CELL); ix++) {
+      for (let iz = Math.floor(minz / CELL); iz <= Math.floor(maxz / CELL); iz++) {
+        const k = cellKey(ix, iz);
+        let arr = this.grid.get(k);
+        if (!arr) this.grid.set(k, (arr = []));
+        arr.push(c);
+        owner.push([k, c]);
+      }
+    }
+  }
+
+  _removeColliders(owner) {
+    for (const [k, c] of owner) {
+      const arr = this.grid.get(k);
+      if (!arr) continue;
+      const i = arr.indexOf(c);
+      if (i >= 0) arr.splice(i, 1);
+      if (!arr.length) this.grid.delete(k);
+    }
+    owner.length = 0;
+  }
+
+  // Push the car out of trees/rocks/houses/fences. Returns impact speed (0 if none).
+  collideCar(car) {
+    let impact = 0;
+    const s = Math.sin(car.yaw);
+    const c = Math.cos(car.yaw);
+    const offs = [car.frontZ * 0.8, 0, car.rearZ * 0.8];
+    const R = 0.5;
+    for (const o of offs) {
+      const px = car.x + s * o;
+      const pz = car.z + c * o;
+      const ix = Math.floor(px / CELL);
+      const iz = Math.floor(pz / CELL);
+      for (let dx = -1; dx <= 1; dx++) {
+        for (let dz = -1; dz <= 1; dz++) {
+          const arr = this.grid.get(cellKey(ix + dx, iz + dz));
+          if (!arr) continue;
+          for (const col of arr) {
+            let cx = col.x;
+            let cz = col.z;
+            if (col.bx !== undefined) {
+              const ex = col.bx - col.x;
+              const ez = col.bz - col.z;
+              const t = clamp(((px - col.x) * ex + (pz - col.z) * ez) / (ex * ex + ez * ez), 0, 1);
+              cx = col.x + ex * t;
+              cz = col.z + ez * t;
+            }
+            const ddx = px - cx;
+            const ddz = pz - cz;
+            const d = Math.hypot(ddx, ddz);
+            const min = R + col.r;
+            if (d >= min || d < 1e-5) continue;
+            const nx = ddx / d;
+            const nz = ddz / d;
+            const pen = min - d;
+            car.x += nx * pen;
+            car.z += nz * pen;
+            const vn = car.vx * nx + car.vz * nz;
+            if (vn < 0) {
+              car.vx -= 1.35 * vn * nx;
+              car.vz -= 1.35 * vn * nz;
+              car.vx *= 0.8;
+              car.vz *= 0.8;
+              car.w += (Math.random() - 0.5) * 1.5;
+              impact = Math.max(impact, -vn);
+            }
+          }
+        }
+      }
+    }
+    return impact;
+  }
+
+  // ---- cones ----------------------------------------------------------------------------
+
+  // returns number of cones knocked this step
+  hitCones(car) {
+    let hits = 0;
+    for (const cone of this.cones) {
+      if (cone.state !== 0) continue;
+      const dx = cone.x - car.x;
+      const dz = cone.z - car.z;
+      if (dx * dx + dz * dz > 0.85 * 0.85) continue;
+      const d = Math.hypot(dx, dz) || 1;
+      cone.state = 1;
+      cone.vx = car.vx * 1.1 + (dx / d) * 3;
+      cone.vz = car.vz * 1.1 + (dz / d) * 3;
+      cone.vy = 3.5 + Math.random() * 2 + car.speed * 0.12;
+      cone.ax = (Math.random() - 0.5) * 14;
+      cone.az = (Math.random() - 0.5) * 14;
+      cone.t = 0;
+      car.vx *= 0.97;
+      car.vz *= 0.97;
+      hits++;
+    }
+    return hits;
+  }
+
+  _updateCones(dt) {
+    const m = this._m || (this._m = new THREE.Matrix4());
+    const e = this._e || (this._e = new THREE.Euler());
+    const qq = this._qq || (this._qq = new THREE.Quaternion());
+    const v = this._v || (this._v = new THREE.Vector3());
+    const sv = this._sv || (this._sv = new THREE.Vector3());
+    const touched = new Set();
+    for (const cone of this.cones) {
+      if (cone.state !== 1) continue;
+      cone.t += dt;
+      cone.vy -= 20 * dt;
+      cone.x += cone.vx * dt;
+      cone.y += cone.vy * dt;
+      cone.z += cone.vz * dt;
+      cone.rx += cone.ax * dt;
+      cone.rz += cone.az * dt;
+      const g = this.terrain.height(cone.x, cone.z) + 0.05;
+      if (cone.y < g) {
+        cone.y = g;
+        cone.vy = Math.abs(cone.vy) * 0.35;
+        cone.vx *= 0.7;
+        cone.vz *= 0.7;
+        cone.ax *= 0.7;
+        cone.az *= 0.7;
+      }
+      let scale = 1;
+      if (cone.t > 2.6) scale = Math.max(0, 1 - (cone.t - 2.6) / 0.5);
+      if (scale <= 0) cone.state = 2;
+      qq.setFromEuler(e.set(cone.rx, cone.yaw, cone.rz));
+      m.compose(v.set(cone.x, cone.y, cone.z), qq, sv.set(scale, scale, scale));
+      cone.mesh.setMatrixAt(cone.index, m);
+      touched.add(cone.mesh);
+    }
+    for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---- road chunks ----------------------------------------------------------------------
+
+  _buildRoadChunk(ci) {
+    const road = this.road;
+    const terrain = this.terrain;
+    const CP = ROAD.chunkPoints;
+    const i0 = ci * CP;
+    const i1 = Math.min(i0 + CP, road.count - 1);
+    if (i1 <= i0) return null;
+    const hw = ROAD.halfWidth;
+    const sh = ROAD.shoulder;
+    const lift = ROAD.lift;
+    const asphalt = new MeshBuilder((i1 - i0) * 4);
+    const lines = new MeshBuilder((i1 - i0) * 6);
+    const asph = new THREE.Color('#4C5061');
+    const asph2 = new THREE.Color('#474B5B');
+    const lineC = new THREE.Color('#F6F0E2');
+    const dirt = new THREE.Color();
+    const bi = {};
+    const P = (i, o, y) => {
+      const h = road.h[i];
+      const x = road.x[i] + Math.cos(h) * o;
+      const z = road.z[i] - Math.sin(h) * o;
+      return [x, terrain.hLow(x, z) + y, z];
+    };
+    for (let i = i0; i < i1; i++) {
+      const j = i + 1;
+      const shade = (hashInts(i, 7, this.seed) % 100) / 100 < 0.5 ? asph : asph2;
+      // asphalt (two lanes)
+      const aL = P(i, hw, lift), aC = P(i, 0, lift), aR = P(i, -hw, lift);
+      const bL = P(j, hw, lift), bC = P(j, 0, lift), bR = P(j, -hw, lift);
+      asphalt.quad(aL, aC, bL, bC, shade);
+      asphalt.quad(aC, aR, bC, bR, shade);
+      // gravel shoulders
+      terrain.biomeAt(road.x[i], road.z[i], bi);
+      dirt.set(BIOMES[bi.a].dirt).lerp(new THREE.Color(BIOMES[bi.b].dirt), bi.w).multiplyScalar(0.92);
+      const sLo = P(i, hw + sh, 0.015), sLi = P(i, hw, lift * 0.85);
+      const tLo = P(j, hw + sh, 0.015), tLi = P(j, hw, lift * 0.85);
+      asphalt.quad(sLi, sLo, tLi, tLo, dirt);
+      const sRo = P(i, -hw - sh, 0.015), sRi = P(i, -hw, lift * 0.85);
+      const tRo = P(j, -hw - sh, 0.015), tRi = P(j, -hw, lift * 0.85);
+      asphalt.quad(sRo, sRi, tRo, tRi, dirt);
+      // edge lines
+      const ly = lift + 0.006;
+      for (const side of [1, -1]) {
+        const o1 = side * (hw - 0.28), o2 = side * (hw - 0.44);
+        lines.quad(P(i, o1, ly), P(i, o2, ly), P(j, o1, ly), P(j, o2, ly), lineC);
+      }
+      // dashed center line: 4 m on, 4 m off
+      if (Math.floor(i / 2) % 2 === 0) lines.quad(P(i, 0.08, ly), P(i, -0.08, ly), P(j, 0.08, ly), P(j, -0.08, ly), lineC);
+    }
+    const group = new THREE.Group();
+    const am = new THREE.Mesh(asphalt.build(), this.roadMat);
+    am.receiveShadow = true;
+    const lm = new THREE.Mesh(lines.build(), this.lineMat);
+    lm.receiveShadow = true;
+    group.add(am, lm);
+
+    // signs + fences (static props)
+    const batch = new Batcher(this.lib);
+    const owner = [];
+    const rng = mulberry32(hashInts(ci, 991, this.seed));
+    for (const s of road.signs) {
+      if (s.i < i0 || s.i >= i1) continue;
+      const h = road.h[s.i];
+      const o = -(hw + sh + 0.6);
+      const x = road.x[s.i] + Math.cos(h) * o;
+      const z = road.z[s.i] - Math.sin(h) * o;
+      batch.add('Sign_Curve', propMatrix(x, terrain.height(x, z) - 0.05, z, h + Math.PI, 1, s.turn > 0), null);
+      this._addCollider({ x, z, r: 0.12 }, owner);
+    }
+    terrain.biomeAt(road.x[i0], road.z[i0], bi);
+    const biome = BIOMES[bi.w > 0.5 ? bi.b : bi.a];
+    if (this.lib.has('Fence') && rng() < biome.fence) {
+      const side = rng() < 0.5 ? 1 : -1;
+      const o = side * (hw + sh + 2.0);
+      const segLen = 3.0;
+      const stepI = segLen / ROAD.step;
+      const pa = {};
+      const pb = {};
+      const startF = i0 + Math.floor(rng() * 6);
+      const endF = i1 - Math.floor(rng() * 6) - stepI;
+      for (let f = startF; f <= endF; f += stepI) {
+        road.pointAt(f, pa);
+        road.pointAt(f + stepI, pb);
+        const ax = pa.x + Math.cos(pa.h) * o, az = pa.z - Math.sin(pa.h) * o;
+        const bx = pb.x + Math.cos(pb.h) * o, bz = pb.z - Math.sin(pb.h) * o;
+        const dx = bx - ax, dz = bz - az;
+        const len = Math.hypot(dx, dz);
+        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
+        const yaw = Math.atan2(-dz, dx);
+        const mtx = propMatrix(mx, terrain.height(mx, mz) - 0.05, mz, yaw, 1);
+        mtx.scale(new THREE.Vector3(len / segLen, 1, 1));
+        batch.add('Fence', mtx, null);
+        this._addCollider({ x: ax, z: az, bx, bz, r: 0.12 }, owner);
+      }
+    }
+    const pg = batch.build();
+    if (pg) {
+      const pm = new THREE.Mesh(pg, this.mat);
+      pm.castShadow = true;
+      pm.receiveShadow = true;
+      group.add(pm);
+    }
+
+    // cones
+    const cones = [];
+    const coneDefs = road.cones.filter((c) => c.i >= i0 && c.i < i1);
+    if (coneDefs.length && this.coneGeo) {
+      const im = new THREE.InstancedMesh(this.coneGeo, this.mat, coneDefs.length);
+      im.castShadow = true;
+      im.receiveShadow = true;
+      im.frustumCulled = false;
+      const m = new THREE.Matrix4();
+      coneDefs.forEach((c, k) => {
+        const h = road.h[c.i];
+        const o = c.side * (hw + 0.45);
+        const x = road.x[c.i] + Math.cos(h) * o;
+        const z = road.z[c.i] - Math.sin(h) * o;
+        const y = terrain.hLow(x, z) + lift;
+        const yaw = rng() * 6.28;
+        m.compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw), new THREE.Vector3(1, 1, 1));
+        im.setMatrixAt(k, m);
+        const cone = { x, y, z, yaw, rx: 0, rz: 0, state: 0, mesh: im, index: k };
+        cones.push(cone);
+        this.cones.push(cone);
+      });
+      group.add(im);
+    }
+
+    this.scene.add(group);
+    return { group, owner, cones };
+  }
+
+  _disposeGroup(group) {
+    group.traverse((o) => {
+      if (o.isMesh && o.geometry !== this.coneGeo && o.geometry !== this.bladeGeo) o.geometry.dispose();
+      if (o.isInstancedMesh) o.dispose();
+    });
+    group.removeFromParent();
+  }
+
+  // ---- terrain + props chunks -----------------------------------------------------------
+
+  _buildTerrainChunk(cx, cz) {
+    const geo = this.terrain.buildChunk(cx, cz);
+    const mesh = new THREE.Mesh(geo, this.mat);
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    return { mesh };
+  }
+
+  _buildPropChunk(cx, cz) {
+    const res = scatterChunk(this, cx, cz);
+    const group = new THREE.Group();
+    if (res.geometry) {
+      const mesh = new THREE.Mesh(res.geometry, this.mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    const owner = [];
+    for (const c of res.colliders) this._addCollider(c, owner);
+    const mills = [];
+    if (this.bladeGeo) {
+      for (const w of res.windmills) {
+        const holder = new THREE.Group();
+        holder.position.set(w.x, w.y, w.z);
+        holder.rotation.y = w.yaw;
+        const blades = new THREE.Mesh(this.bladeGeo, this.mat);
+        blades.position.copy(this.bladeOffset);
+        blades.castShadow = true;
+        holder.add(blades);
+        group.add(holder);
+        const mill = { blades, speed: w.speed };
+        mills.push(mill);
+        this.windmills.push(mill);
+      }
+    }
+    this.scene.add(group);
+    return { group, owner, mills };
+  }
+
+  // Weather hooks: wet = shiny dark asphalt, cover = snow on the ground.
+  setWeather(wet, cover) {
+    this.roadMat.roughness = 0.85 - 0.32 * wet;
+    this.roadMat.color.setScalar(1 - 0.32 * wet);
+    this.lineMat.roughness = 0.7 - 0.4 * wet;
+    this.snowU.value = cover;
+  }
+
+  // Remove everything this world added to the scene (used for "new road").
+  dispose() {
+    for (const ch of this.terrainChunks.values()) {
+      ch.mesh.geometry.dispose();
+      ch.mesh.removeFromParent();
+    }
+    for (const ch of this.propChunks.values()) this._disposeGroup(ch.group);
+    for (const rc of this.roadChunks.values()) this._disposeGroup(rc.group);
+    this.terrainChunks.clear();
+    this.propChunks.clear();
+    this.roadChunks.clear();
+    this.grid.clear();
+    this.windmills.length = 0;
+    this.cones.length = 0;
+    this.water.geometry.dispose();
+    this.water.removeFromParent();
+    if (this.coneGeo) this.coneGeo.dispose();
+    if (this.bladeGeo) this.bladeGeo.dispose();
+    for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat]) m.dispose();
+  }
+
+  // Stream everything around (x, z). budget = how many chunk builds this frame.
+  update(dt, x, z, roadIndex, budget = 3) {
+    this.time += dt;
+    this.road.extendTo(z + 1500);
+    const S = TERRAIN.chunkSize;
+    const R = TERRAIN.viewRadius;
+    const PR = R - 1;
+    const ccx = Math.floor(x / S);
+    const ccz = Math.floor(z / S);
+
+    // terrain
+    const want = [];
+    for (let dz = -R; dz <= R; dz++) {
+      for (let dx = -R; dx <= R; dx++) {
+        const d2 = dx * dx + dz * dz;
+        if (d2 > R * R + 1) continue;
+        want.push([ccx + dx, ccz + dz, d2]);
+      }
+    }
+    want.sort((a, b) => a[2] - b[2]);
+    let built = 0;
+    for (const [cx, cz, d2] of want) {
+      const key = `${cx},${cz}`;
+      if (!this.terrainChunks.has(key)) {
+        if (built >= budget) break;
+        this.terrainChunks.set(key, this._buildTerrainChunk(cx, cz));
+        built++;
+      }
+      if (d2 <= PR * PR + 1 && !this.propChunks.has(key)) {
+        if (built >= budget) break;
+        this.propChunks.set(key, this._buildPropChunk(cx, cz));
+        built++;
+      }
+    }
+    for (const [key, ch] of this.terrainChunks) {
+      const [cx, cz] = key.split(',').map(Number);
+      if ((cx - ccx) ** 2 + (cz - ccz) ** 2 > (R + 1.5) ** 2) {
+        ch.mesh.geometry.dispose();
+        ch.mesh.removeFromParent();
+        this.terrainChunks.delete(key);
+      }
+    }
+    for (const [key, ch] of this.propChunks) {
+      const [cx, cz] = key.split(',').map(Number);
+      if ((cx - ccx) ** 2 + (cz - ccz) ** 2 > (PR + 1.5) ** 2) {
+        this._removeColliders(ch.owner);
+        for (const m of ch.mills) this.windmills.splice(this.windmills.indexOf(m), 1);
+        this._disposeGroup(ch.group);
+        this.propChunks.delete(key);
+      }
+    }
+
+    // road
+    const CP = ROAD.chunkPoints;
+    const ri = Math.floor(roadIndex / CP);
+    const maxChunk = Math.floor((this.road.count - 2) / CP) - 1;
+    for (let c = Math.max(0, ri - 4); c <= Math.min(maxChunk, ri + 7); c++) {
+      if (!this.roadChunks.has(c)) {
+        const rc = this._buildRoadChunk(c);
+        if (rc) this.roadChunks.set(c, rc);
+      }
+    }
+    for (const [c, rc] of this.roadChunks) {
+      if (c < ri - 5 || c > ri + 8) {
+        this._removeColliders(rc.owner);
+        for (const cone of rc.cones) this.cones.splice(this.cones.indexOf(cone), 1);
+        this._disposeGroup(rc.group);
+        this.roadChunks.delete(c);
+      }
+    }
+
+    // water follows the car
+    this.water.position.x = Math.round(x / 50) * 50;
+    this.water.position.z = Math.round(z / 50) * 50;
+
+    for (const m of this.windmills) m.blades.rotation.z += m.speed * dt;
+    this._updateCones(dt);
+  }
+}
