@@ -28,9 +28,9 @@ export const CAR = {
   driftKeep: 0.5, // share of lost sideways speed turned back into forward speed
   // drift turbo: hold a drift to charge it, let go to fire it
   chargeLevels: [0.55, 1.35, 2.4], // seconds of good drifting for blue / orange / purple
-  boostTime: [0, 0.75, 1.25, 1.85],
-  boostTop: 11, // extra top speed while boosting (m/s)
-  boostAccel: 28,
+  boostTime: [0, 0.55, 0.9, 1.3],
+  boostTop: 5.5, // extra top speed while boosting (m/s)
+  boostAccel: 15,
   hop: 3.4, // little hop when a drift starts on the button
   gravity: 24,
 };
@@ -46,6 +46,7 @@ export const BOOST_COLORS = {
 };
 
 const TRICKS = ['flip', 'roll', 'spin'];
+const BOOST_CODES = [0, 1, 2, 3, 'trick', 'pad', 'start'];
 
 function spring(state, target, k, c, dt) {
   state.v += (k * (target - state.x) - c * state.v) * dt;
@@ -175,7 +176,7 @@ export class Car {
     if (this.boost < t) {
       this.boost = t;
       this.boostMax = t;
-    } else this.boost += t * 0.35;
+    } else this.boost = Math.min(this.boost + t * 0.25, Math.max(this.boostMax, t) + 0.3);
     this.boostKind = kind;
     const c = BOOST_COLORS[kind] || BOOST_COLORS[2];
     this.flameMat.color.set(c.flame);
@@ -356,7 +357,7 @@ export class Car {
     const baseTop = CAR.topSpeed * this.perf.top;
     let topSpeed = this.offroad ? Math.min(baseTop, CAR.offTop) : baseTop;
     if (this.mud > 0) topSpeed *= 1 - 0.42 * this.mud;
-    if (boosting) topSpeed = baseTop + CAR.boostTop; // boosts shrug off grass and mud
+    if (boosting) topSpeed += CAR.boostTop * (this.offroad || this.mud > 0 ? 1.6 : 1); // boosts help through grass and mud
     const steerAngle = (this.steer * CAR.steerMax) / (1 + speed * 0.05);
     let wGrip = (vF * Math.tan(steerAngle)) / CAR.wheelBase;
     const demand = Math.abs(wGrip) * speed;
@@ -406,7 +407,7 @@ export class Car {
     // grip blending
     let gripT = this.offroad ? CAR.gripOff : CAR.gripRoad;
     if (this.drifting) gripT = inp.handbrake ? CAR.gripHandbrake : CAR.gripDrift * (this.offroad ? 0.8 : 1);
-    if (boosting && !this.drifting) gripT *= 1.25;
+    if (boosting && !this.drifting) gripT *= 1.1;
     gripT *= this.surfaceGrip; // weather: rain and snow make everything slipperier
     if (this.mud > 0) gripT *= 1 - 0.3 * this.mud;
     this.grip = this.grip > gripT ? damp(this.grip, gripT, 14, dt) : damp(this.grip, gripT, this.drifting ? 3 : 2.4, dt);
@@ -516,6 +517,65 @@ export class Car {
     this.lastG = g;
   }
 
+  // ---- network state (compact array) ---------------------------------------------------
+  // [x, y, z, yaw, vx, vz, flags, driftAngle, steer, boost, boostKind, charge, trick, trickT, trickDir, mud]
+  packState() {
+    const r = (v, k = 100) => Math.round(v * k) / k;
+    const flags = (this.drifting ? 1 : 0) | (this.airborne ? 2 : 0) | (this.braking ? 4 : 0) | (this.offroad ? 8 : 0) | (this.jumpAir ? 16 : 0);
+    const tr = this.trick;
+    return [
+      r(this.x), r(this.y), r(this.z), r(this.yaw, 1000), r(this.vx), r(this.vz), flags,
+      r(this.driftAngle, 1000), r(this.steer), r(this.boost), BOOST_CODES.indexOf(this.boostKind),
+      this.drifting ? this.chargeLevel : this.botCharge || 0,
+      tr ? TRICKS.indexOf(tr.kind) + 1 : 0, tr ? r(tr.t) : 0, tr ? tr.dir : 0, r(this.mud),
+    ];
+  }
+
+  // drive this car from a received state (other players and, on clients, the bots)
+  applyState(s, dt) {
+    const pvx = this.vx, pvz = this.vz;
+    this.x = s[0];
+    this.y = s[1];
+    this.z = s[2];
+    this.yaw = s[3];
+    this.vx = s[4];
+    this.vz = s[5];
+    const f = s[6];
+    this.drifting = !!(f & 1);
+    this.airborne = !!(f & 2);
+    this.braking = !!(f & 4);
+    this.offroad = !!(f & 8);
+    this.jumpAir = !!(f & 16);
+    this.driftAngle = s[7];
+    this.steer = s[8];
+    this.boost = s[9];
+    const kind = BOOST_CODES[s[10]] ?? 2;
+    if (kind !== this.boostKind || (this.boost > 0 && this.boostMax < this.boost)) {
+      this.boostKind = kind;
+      const c = BOOST_COLORS[kind] || BOOST_COLORS[2];
+      this.flameMat.color.set(c.flame);
+      this.flameCoreMat.color.set(c.core);
+    }
+    if (this.boost > this.boostMax || this.boost === 0) this.boostMax = Math.max(0.3, this.boost);
+    this.chargeLevel = this.drifting ? s[11] : 0;
+    this.botCharge = this.drifting ? 0 : s[11];
+    if (s[12] > 0) {
+      const kindT = TRICKS[s[12] - 1];
+      if (!this.trick || this.trick.kind !== kindT) this.trick = { kind: kindT, t: s[13], dur: 0.42, dir: s[14] || 1 };
+      else this.trick.t = Math.max(this.trick.t, s[13]);
+    } else this.trick = null;
+    this.mud = s[15] || 0;
+    const s0 = Math.sin(this.yaw), c0 = Math.cos(this.yaw);
+    this.vF = this.vx * s0 + this.vz * c0;
+    this.speed = Math.hypot(this.vx, this.vz);
+    this.throttle = 1;
+    if (dt > 0) {
+      const ax = (this.vx - pvx) / dt, az = (this.vz - pvz) / dt;
+      this.aLong = damp(this.aLong, clamp(ax * s0 + az * c0, -30, 30), 10, dt);
+      this.aLat = damp(this.aLat, clamp(ax * c0 - az * s0, -30, 30), 10, dt);
+    }
+  }
+
   _trickTotal() {
     const a = this.trickAngle;
     return { x: a.x, y: a.y, z: a.z };
@@ -523,7 +583,7 @@ export class Car {
 
   _land() {
     if (this.tricks > 0) {
-      this.fireBoost('trick', 0.7 + 0.35 * Math.min(this.tricks, 3));
+      this.fireBoost('trick', 0.5 + 0.2 * Math.min(this.tricks, 3));
       this.events.push({ type: 'land', tricks: this.tricks });
     }
     this.tricks = 0;

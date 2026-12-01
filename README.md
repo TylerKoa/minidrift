@@ -12,6 +12,13 @@ A tiny low-poly drifting game that runs in your browser. Cruise an endless road,
 - Jumps and tricks: tap the drift button in the air to flip, roll or spin, and you get a boost when you land
 - Boost pads, a 3-2-1 countdown with a rocket start (hit the gas on the last light), lap times and your best time per track
 
+### Online
+
+- Race friends over the internet: one player creates a room and shares the 5-letter code or the invite link, the others join
+- Up to 6 players. The host picks the track and whether bots fill the empty grid spots
+- Each player drives their own car on their own machine and sends its position about 20 times a second. The host also runs the bots and relays everything, and other cars are smoothed so they glide instead of jumping
+- Peer to peer over WebRTC. [PeerJS](https://peerjs.com) (vendored in `vendor/peerjs`) uses its free public server to introduce players, plus public STUN/TURN servers when a direct connection isn't possible
+
 ### Endless drive
 
 - An endless road with sweepers, tight hairpins and the odd jump, and a new road every time
@@ -28,5 +35,6 @@ WASD or the arrow keys drive. Hold space to drift and let go to fire the turbo. 
 ## Credits
 
 - Built with [three.js](https://threejs.org) (MIT license, see `vendor/three/LICENSE`)
+- [PeerJS](https://peerjs.com) for online play (MIT license, see `vendor/peerjs/LICENSE`)
 - [Fredoka](https://fonts.google.com/specimen/Fredoka) font (SIL Open Font License, see `fonts/OFL.txt`)
 - The car and props are modeled procedurally in Blender. All music and sounds are synthesized live in the browser.

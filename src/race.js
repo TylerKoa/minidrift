@@ -8,19 +8,24 @@ const COUNT = 3.6; // seconds of countdown
 const HOLD = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
 export class Race {
-  // racers: [{ car, name, paint, isPlayer }]
-  constructor(world, racers, def, difficulty) {
+  // racers: [{ car, name, paint, isPlayer, human?, puppet?, id? }]
+  //   isPlayer: you. human: any person (online). puppet: driven by network updates, not simulated here.
+  // opts.online: wait for begin() before the countdown; finish rules for several people
+  constructor(world, racers, def, difficulty, opts = {}) {
     this.world = world;
     this.track = world.track;
     this.def = def;
     this.diff = difficulty;
     this.laps = def.laps;
-    this.phase = 'countdown'; // countdown | race | done
+    this.online = !!opts.online;
+    this.phase = this.online ? 'wait' : 'countdown'; // wait | countdown | race | done
     this.count = COUNT;
     this.t = 0;
     this.events = [];
     this.racers = racers.map((r, k) => ({
       ...r,
+      human: !!(r.human || r.isPlayer),
+      puppet: !!r.puppet,
       fi: 0,
       lap: 0,
       prog: 0,
@@ -41,10 +46,13 @@ export class Race {
     this.player = this.racers.find((r) => r.isPlayer);
     let seed = 11;
     for (const r of this.racers) {
-      if (!r.isPlayer) {
+      if (!r.isPlayer && !r.puppet) {
         r.driver = new BotDriver(r.car, world, difficulty, seed++ * 7919);
         r.car.perf.top = difficulty.top;
         r.car.perf.accel = difficulty.accel;
+      } else if (r.puppet) {
+        r.car.perf.top = 1;
+        r.car.perf.accel = 1;
       }
     }
     // the player also gets a driver: it takes over after the finish line
@@ -75,8 +83,14 @@ export class Race {
     this.world.setStartLights(0);
   }
 
+  // online: everyone's loaded, start the lights
+  begin() {
+    if (this.phase === 'wait') this.phase = 'countdown';
+  }
+
   // input for a racer this frame
   inputFor(r, playerInput, dt) {
+    if (r.puppet || this.phase === 'wait') return HOLD;
     if (this.phase === 'countdown') {
       if (r.isPlayer) {
         // rocket start: press the gas during the last light
@@ -90,13 +104,21 @@ export class Race {
   }
 
   get started() {
-    return this.phase !== 'countdown';
+    return this.phase === 'race' || this.phase === 'done';
   }
 
   // per frame, after physics
   update(dt) {
     const tr = this.track;
     const n = tr.n;
+    if (this.phase === 'wait') {
+      for (const r of this.racers) {
+        if (r.puppet) continue;
+        r.car.vx = r.car.vz = 0;
+        r.car.w = 0;
+      }
+      return;
+    }
     if (this.phase === 'countdown') {
       this.count -= dt;
       const c = this.count;
@@ -108,6 +130,7 @@ export class Race {
       }
       // hold everyone still on the grid
       for (const r of this.racers) {
+        if (r.puppet) continue;
         r.car.vx = r.car.vz = 0;
         r.car.w = 0;
       }
@@ -117,11 +140,11 @@ export class Race {
         this.events.push({ type: 'go' });
         // rocket start for well-timed gas
         if (this.throttleAt !== null && this.throttleAt < 1.05) {
-          this.player.car.fireBoost('start', 1.5);
+          this.player.car.fireBoost('start', 1.0);
           this.events.push({ type: 'rocket' });
         }
         for (const r of this.racers) {
-          if (!r.isPlayer && r.driver.rng() < this.diff.boost * 0.8) r.car.fireBoost('start', 0.9 + r.driver.rng() * 0.6);
+          if (r.driver && !r.isPlayer && r.driver.rng() < this.diff.boost * 0.8) r.car.fireBoost('start', 0.6 + r.driver.rng() * 0.4);
         }
       }
       return;
@@ -132,16 +155,17 @@ export class Race {
     // progress along the loop
     for (const r of this.racers) {
       const car = r.car;
+      if (!r.finished) {
+        r.speedSum += car.speed * dt;
+        r.speedN += dt;
+      }
+      if (r.puppet) continue; // progress comes over the network
       const q = tr.queryNear(car.x, car.z, r.fi, 30, r.q);
       const raw = q.index - r.fi;
       if (raw < -n / 2) this._lapUp(r);
       else if (raw > n / 2) r.lap--;
       r.fi = q.index;
       r.prog = (r.lap - 1) * n + r.fi;
-      if (!r.finished) {
-        r.speedSum += car.speed * dt;
-        r.speedN += dt;
-      }
 
       // wrong way?
       const p = tr.pointAt(r.fi, {});
@@ -165,10 +189,11 @@ export class Race {
       }
     }
 
-    // rubber band the bots a little around the player
-    const pp = this.player.prog;
+    // rubber band the bots a little around the people (online: their average)
+    const people = this.racers.filter((r) => r.human && !r.finished);
+    const pp = people.length ? people.reduce((a, r) => a + r.prog, 0) / people.length : this.player.prog;
     for (const r of this.racers) {
-      if (r.isPlayer || r.finished) continue;
+      if (!r.driver || r.isPlayer || r.finished) continue;
       const gap = (r.prog - pp) * tr.step; // + = bot ahead
       let f = 1;
       if (gap < -40) f += this.diff.band * clamp((-gap - 40) / 200, 0, 1) * 2;
@@ -177,23 +202,30 @@ export class Race {
     }
 
     // positions
+    const ft = (r) => (r.dnf || !isFinite(r.finishTime) ? 1e9 : r.finishTime);
     const order = [...this.racers].sort((a, b) => {
-      if (a.finished && b.finished) return a.finishTime - b.finishTime;
-      if (a.finished) return -1;
-      if (b.finished) return 1;
+      if (a.finished && b.finished) return ft(a) - ft(b);
+      if (a.finished) return ft(a) < 1e9 ? -1 : 1;
+      if (b.finished) return ft(b) < 1e9 ? 1 : -1;
       return b.prog - a.prog;
     });
     order.forEach((r, k) => (r.place = k + 1));
 
-    // wrap up a while after the player finishes
+    // wrap up a while after the player finishes (online: once every person is in, or after a wait)
     if (this.player.finished && this.phase === 'race') {
-      const all = this.racers.every((r) => r.finished);
-      if (all || this.t - this.player.finishTime > 14) {
+      const all = this.online ? this.racers.every((r) => r.finished || !r.human) : this.racers.every((r) => r.finished);
+      const wait = this.online ? 40 : 14;
+      if (all || this.t - this.player.finishTime > wait) {
         for (const r of this.racers) {
           if (r.finished) continue;
+          r.finished = true;
+          if (r.human) {
+            r.dnf = true;
+            r.finishTime = Infinity;
+            continue;
+          }
           const left = (this.laps * n - r.prog) * tr.step;
           const avg = Math.max(8, r.speedSum / Math.max(1, r.speedN));
-          r.finished = true;
           r.finishTime = this.t + left / avg;
           r.estimated = true;
         }
@@ -217,6 +249,39 @@ export class Race {
       if (r.isPlayer) this.events.push({ type: 'finish', place: r.place });
     } else if (r.isPlayer && r.lap >= 1) {
       this.events.push({ type: 'lap', lap: r.lap, final: r.lap === this.laps, time: r.lap >= 2 ? r.lastLap : 0 });
+    }
+  }
+
+  // what other players need to know about a racer's progress
+  progressOf(r) {
+    const fin = r.finished && !r.dnf ? (r.estimated ? 2 : 1) : 0;
+    return [Math.round(r.fi * 100) / 100, r.lap, fin, fin ? Math.round(r.finishTime * 1000) / 1000 : 0, isFinite(r.bestLap) ? Math.round(r.bestLap * 1000) / 1000 : 0];
+  }
+
+  applyProgress(r, p) {
+    if (!p) return;
+    r.fi = p[0];
+    r.lap = p[1];
+    r.prog = (r.lap - 1) * this.track.n + r.fi;
+    // 1 = finished, 2 = the sender's estimate (a bot that hadn't finished when the race ended)
+    if (p[2] && (!r.finished || r.estimated)) {
+      r.finished = true;
+      r.dnf = false;
+      r.estimated = p[2] === 2;
+      r.finishTime = p[3];
+    }
+    if (p[4]) r.bestLap = p[4];
+  }
+
+  // a person left mid-race
+  drop(id) {
+    const r = this.racers.find((x) => x.id === id);
+    if (!r || r.isPlayer) return;
+    r.gone = true;
+    if (!r.finished) {
+      r.finished = true;
+      r.dnf = true;
+      r.finishTime = Infinity;
     }
   }
 

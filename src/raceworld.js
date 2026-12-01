@@ -1342,8 +1342,9 @@ uniform float uSnow;`)
     return impact;
   }
 
-  // racers bump each other. returns impacts per car index
-  collideCars(cars, out) {
+  // racers bump each other. returns impacts per car index.
+  // fixed[k]: car k is driven over the network, so only the other car gets pushed
+  collideCars(cars, out, fixed = null) {
     const R = 0.95;
     for (let a = 0; a < cars.length; a++) out[a] = 0;
     for (let a = 0; a < cars.length; a++) {
@@ -1353,22 +1354,27 @@ uniform float uSnow;`)
         const d2 = dx * dx + dz * dz;
         if (d2 > (R * 2) ** 2 || d2 < 1e-6) continue;
         if (Math.abs(A.y - B.y) > 1.2) continue;
+        const fa = fixed ? fixed[a] : false;
+        const fb = fixed ? fixed[b] : false;
+        if (fa && fb) continue;
+        const wa = fa ? 0 : fb ? 1 : 0.5;
+        const wb = fb ? 0 : fa ? 1 : 0.5;
         const d = Math.sqrt(d2);
         const nx = dx / d, nz = dz / d;
         const pen = R * 2 - d;
-        A.x -= nx * pen * 0.5;
-        A.z -= nz * pen * 0.5;
-        B.x += nx * pen * 0.5;
-        B.z += nz * pen * 0.5;
+        A.x -= nx * pen * wa;
+        A.z -= nz * pen * wa;
+        B.x += nx * pen * wb;
+        B.z += nz * pen * wb;
         const vn = (B.vx - A.vx) * nx + (B.vz - A.vz) * nz;
         if (vn < 0) {
-          const j = -vn * 0.65;
-          A.vx -= nx * j;
-          A.vz -= nz * j;
-          B.vx += nx * j;
-          B.vz += nz * j;
-          A.w += (Math.random() - 0.5) * 0.8;
-          B.w += (Math.random() - 0.5) * 0.8;
+          const j = -vn * 1.3;
+          A.vx -= nx * j * wa;
+          A.vz -= nz * j * wa;
+          B.vx += nx * j * wb;
+          B.vz += nz * j * wb;
+          if (!fa) A.w += (Math.random() - 0.5) * 0.8;
+          if (!fb) B.w += (Math.random() - 0.5) * 0.8;
           out[a] = Math.max(out[a], -vn);
           out[b] = Math.max(out[b], -vn);
         }
@@ -1408,7 +1414,7 @@ uniform float uSnow;`)
       const da = this.track.delta(p.i0, q.index) * this.track.step;
       if (da < -0.3 || da > p.len + 0.3) continue;
       if (Math.abs(q.lateral - p.lat) > p.hw + 0.35) continue;
-      car.fireBoost('pad', 1.15);
+      car.fireBoost('pad', 0.85);
       car.padCool = 0.5;
       return true;
     }

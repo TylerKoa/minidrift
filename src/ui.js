@@ -84,6 +84,25 @@ export class UI {
     $('#btn-next').addEventListener('click', () => h.onNextTrack());
     $('#btn-res-menu').addEventListener('click', () => h.onMenu());
     $('#mode-tabs').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => h.onMode(b.dataset.v)));
+    // online
+    $('#mp-create').addEventListener('click', () => h.onCreateRoom());
+    $('#mp-join').addEventListener('click', () => h.onJoinRoom($('#mp-code').value));
+    $('#mp-code').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') h.onJoinRoom($('#mp-code').value);
+    });
+    $('#mp-code').addEventListener('input', (e) => {
+      e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
+    });
+    $('#mp-name').addEventListener('change', (e) => h.onName(e.target.value));
+    $('#mp-name').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') e.target.blur();
+    });
+    $('#mp-copy').addEventListener('click', () => h.onCopyLink());
+    $('#mp-start').addEventListener('click', () => h.onHostStart());
+    $('#mp-leave').addEventListener('click', () => h.onLeaveRoom());
+    $('#seg-bots').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => h.onBots(b.dataset.v === 'on')));
+    this.tagsEl = $('#tags');
+    this.tags = new Map();
     for (const t of TRACKS) {
       const b = document.createElement('button');
       b.className = 'track-btn';
@@ -164,14 +183,102 @@ export class UI {
     $('#vol-music').value = s.musicVol;
     $('#vol-sfx').value = s.sfxVol;
     const race = s.mode === 'race';
+    const online = s.mode === 'online';
     document.body.classList.toggle('title-race', race);
+    document.body.classList.toggle('title-online', online);
+    if (document.activeElement !== $('#mp-name')) $('#mp-name').value = s.name || '';
     $('#btn-start').textContent = race ? 'start race' : 'start driving';
-    $('#title-tag').textContent = race ? 'tiny kart racing, big turbos' : 'a tiny, chill, endless drive';
-    $('#title-foot').textContent = race
+    $('#title-tag').textContent = race ? 'tiny kart racing, big turbos' : online ? 'race your friends online' : 'a tiny, chill, endless drive';
+    $('#title-foot').textContent = race || online
       ? 'hold space to drift, let go to boost. tap space off a jump to trick.'
       : document.body.classList.contains('touch-mode')
         ? 'tap start. arrows steer, hold drift to slide, let go to boost. gas is automatic.'
         : 'gamepad works too. new road every time.';
+  }
+
+  // ---- online lobby ---------------------------------------------------------------------
+
+  setOnlineStatus(text, err = false) {
+    const el = $('#mp-status');
+    el.textContent = text || '';
+    el.classList.toggle('err', !!err);
+  }
+
+  setOnlineBusy(busy) {
+    for (const id of ['#mp-create', '#mp-join']) $(id).disabled = busy;
+  }
+
+  // st: { players, settings, inRace, code, host, me } or null when not in a room
+  updateLobby(st) {
+    const b = document.body.classList;
+    b.toggle('mp-in-lobby', !!st);
+    b.toggle('mp-host', !!(st && st.host));
+    b.toggle('mp-guest', !!(st && !st.host));
+    if (!st) return;
+    $('#mp-room').textContent = st.code || '-----';
+    const ul = $('#mp-players');
+    ul.innerHTML = '';
+    for (const p of st.players) {
+      const li = document.createElement('li');
+      if (p.id === st.me) li.classList.add('me');
+      li.innerHTML = `<span class="d"></span><span class="nm"></span>`;
+      li.querySelector('.d').style.background = p.paint;
+      li.querySelector('.nm').textContent = p.name;
+      if (p.host || p.waiting) {
+        const t = document.createElement('span');
+        t.className = 'badge';
+        t.textContent = p.host ? 'host' : 'next race';
+        li.appendChild(t);
+      }
+      ul.appendChild(li);
+    }
+    const tr = TRACKS.find((t) => t.key === st.settings.track);
+    const df = DIFFICULTIES.find((d) => d.key === st.settings.difficulty);
+    $('#mp-guest').textContent = st.inRace
+      ? 'a race is on. you will join the next one'
+      : `${tr ? tr.name : ''} · ${st.settings.bots ? `${df ? df.name : ''} bots` : 'no bots'}. waiting for the host to start`;
+    const mark = (sel, v) => document.querySelectorAll(sel).forEach((x) => x.classList.toggle('on', x.dataset.v === String(v)));
+    mark('#seg-bots button', st.settings.bots ? 'on' : 'off');
+    $('#mp-start').textContent = st.players.length > 1 ? `start race · ${st.players.length} players` : 'start race';
+  }
+
+  // online race? hides restart, relabels leave buttons
+  setOnlineRace(on, host) {
+    document.body.classList.toggle('mode-online', on);
+    $('#btn-menu').textContent = on ? 'leave race' : 'main menu';
+    $('#btn-res-menu').textContent = on ? (host ? 'back to lobby' : 'leave room') : 'menu';
+  }
+
+  // floating name tags over other racers. list: [{ id, name, paint, x, y, visible }]
+  updateTags(list) {
+    const seen = new Set();
+    for (const t of list) {
+      seen.add(t.id);
+      let el = this.tags.get(t.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'tag-name';
+        el.innerHTML = '<i></i><span></span>';
+        this.tagsEl.appendChild(el);
+        this.tags.set(t.id, el);
+      }
+      if (el._name !== t.name) {
+        el.querySelector('span').textContent = t.name;
+        el.querySelector('i').style.background = t.paint;
+        el._name = t.name;
+      }
+      el.style.display = t.visible ? '' : 'none';
+      if (t.visible) {
+        el.style.transform = `translate(${t.x.toFixed(1)}px, ${t.y.toFixed(1)}px) translate(-50%, -100%)`;
+        el.style.opacity = t.alpha.toFixed(2);
+      }
+    }
+    for (const [id, el] of this.tags) {
+      if (!seen.has(id)) {
+        el.remove();
+        this.tags.delete(id);
+      }
+    }
   }
 
   setBest(text) {

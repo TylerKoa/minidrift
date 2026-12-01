@@ -39,8 +39,32 @@
         <div class="logo"><span class="l1">mini</span><span class="l2">drift</span></div>
         <p class="tag" id="title-tag">a tiny, chill, endless drive</p>
         <div class="mode-tabs" id="mode-tabs">
-          <button data-v="endless">endless drive</button>
+          <button data-v="endless">endless</button>
           <button data-v="race">kart race</button>
+          <button data-v="online">online</button>
+        </div>
+        <div class="online-opts" id="online-opts">
+          <div class="opt">
+            <span class="lbl">your name</span>
+            <input id="mp-name" class="txt" maxlength="14" autocomplete="off" spellcheck="false" />
+          </div>
+          <div id="mp-home" class="mp-home">
+            <button id="mp-create" class="btn big">create a room</button>
+            <div class="join-row">
+              <input id="mp-code" class="txt code" placeholder="room code" maxlength="5" autocomplete="off" spellcheck="false" />
+              <button id="mp-join" class="btn">join</button>
+            </div>
+          </div>
+          <div id="mp-lobby" class="mp-lobby">
+            <div class="room-row">
+              <span class="lbl">room</span>
+              <b id="mp-room" class="room-code">-----</b>
+              <button id="mp-copy" class="btn ghost small">copy invite link</button>
+            </div>
+            <ul class="mp-players" id="mp-players"></ul>
+            <div class="mp-guest" id="mp-guest"></div>
+          </div>
+          <div class="mp-status" id="mp-status">race friends over the internet. one of you creates a room, the others join with its code.</div>
         </div>
         <div class="race-opts" id="race-opts">
           <div class="tracks" id="track-list"></div>
@@ -48,7 +72,18 @@
             <span class="lbl">rivals</span>
             <div class="seg" id="seg-diff"></div>
           </div>
+          <div class="opt mp-host-only">
+            <span class="lbl">bots</span>
+            <div class="seg" id="seg-bots">
+              <button data-v="on">fill the grid</button>
+              <button data-v="off">people only</button>
+            </div>
+          </div>
           <div class="race-best" id="race-best"></div>
+        </div>
+        <div class="mp-actions" id="mp-actions">
+          <button id="mp-start" class="btn big mp-host-only">start race</button>
+          <button id="mp-leave" class="btn ghost">leave room</button>
         </div>
         <button id="btn-start" class="btn big">start driving</button>
         <div class="opt">
@@ -129,6 +164,7 @@
       </div>
     </div>
 
+    <div id="tags" class="tags"></div>
     <div id="countdown" class="countdown"></div>
     <div id="banner" class="banner"></div>
     <div id="toast" class="toast"><span class="t-small">now entering</span><span class="t-big" id="toast-big">Clover Meadow</span></div>
@@ -228,6 +264,7 @@
           <tbody id="res-body"></tbody>
         </table>
         <div class="res-note" id="res-note"></div>
+        <div class="res-wait mp-guest-only" id="res-wait">waiting for the host to pick the next race...</div>
         <div class="res-btns">
           <button id="btn-again" class="btn">race again</button>
           <button id="btn-next" class="btn ghost">next track</button>

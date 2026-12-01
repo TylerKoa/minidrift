@@ -7,6 +7,8 @@ import { World } from './world.js';
 import { RaceWorld } from './raceworld.js';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
+import { Online } from './online.js';
+import { cleanCode } from './net.js';
 import { PropLibrary } from './props.js';
 import { Car, BOOST_COLORS } from './car.js';
 import { Sky } from './sky.js';
@@ -30,7 +32,7 @@ const RACE_BEST_KEY = 'minidrift.raceBest';
 
 const DEFAULTS = {
   paint: 'chicane', vibe: 'golden', weather: 'auto', autoCycle: false, camera: 'chase', tilt: 1, musicVol: 0.6, sfxVol: 0.8, music: true,
-  mode: 'endless', track: 'woods', difficulty: 'normal',
+  mode: 'endless', track: 'woods', difficulty: 'normal', name: '',
 };
 function loadSettings() {
   try {
@@ -79,6 +81,7 @@ function saveBest(v) {
 }
 
 const settings = loadSettings();
+if (!settings.name) settings.name = `racer${Math.floor(100 + Math.random() * 900)}`;
 
 // ---- renderer / scene ---------------------------------------------------------------------
 
@@ -146,7 +149,11 @@ let race = null;
 let raceCars = [];
 let resultsAt = 0;
 let resultsShown = false;
+let resultsRefresh = 0;
 let mode = 'endless'; // what's running right now (settings.mode is what the title has picked)
+let onlineRace = false; // the current race is an online one
+let onlineMenu = false; // pause menu open during an online race (the race keeps going)
+let pendingGo = false; // the host said go before this machine finished building the track
 let state = 'loading'; // loading | title | play | pause | rebuilding
 let cruise = false;
 let hudOn = true;
@@ -160,13 +167,64 @@ const ui = new UI({
   onStart: () => startPlay(),
   onResume: () => setPause(false),
   onNewRoad: () => newRoad(),
-  onRestart: () => (race ? startRace(world.def.key) : null),
-  onMenu: () => quitToMenu(),
+  onRestart: () => {
+    if (onlineRace) {
+      if (online.isHost) online.startRace(world.def.key);
+    } else if (race) startRace(world.def.key);
+  },
+  onMenu: () => {
+    if (onlineRace) {
+      const onResults = !document.getElementById('results').classList.contains('hidden');
+      if (online.isHost && onResults) online.backToLobby();
+      else online.leave();
+      quitToMenu();
+    } else quitToMenu();
+  },
   onNextTrack: () => {
     const i = TRACKS.findIndex((t) => t.key === (race ? world.def.key : settings.track));
-    settings.track = TRACKS[(i + 1) % TRACKS.length].key;
+    const next = TRACKS[(i + 1) % TRACKS.length].key;
+    if (onlineRace) {
+      if (online.isHost) {
+        online.setSettings({ track: next });
+        online.startRace(next);
+      }
+      return;
+    }
+    settings.track = next;
     saveSettings();
     startRace(settings.track);
+  },
+  onCreateRoom: () => createRoom(),
+  onJoinRoom: (code) => joinRoom(code),
+  onLeaveRoom: () => {
+    audio.click();
+    online.leave();
+    ui.updateLobby(null);
+    ui.setOnlineStatus('left the room');
+  },
+  onHostStart: () => {
+    if (!online.isHost || state !== 'title') return;
+    audio.start();
+    online.startRace();
+  },
+  onName: (name) => {
+    settings.name = String(name || '').trim().slice(0, 14) || settings.name;
+    saveSettings();
+    ui.sync(settings);
+    if (online.active) online.setProfile(profile());
+  },
+  onBots: (on) => {
+    audio.click();
+    online.setSettings({ bots: on });
+  },
+  onCopyLink: () => {
+    const url = inviteLink();
+    const done = () => ui.setOnlineStatus('invite link copied. send it to your friends');
+    try {
+      navigator.clipboard.writeText(url).then(done, () => ui.setOnlineStatus(url));
+    } catch {
+      ui.setOnlineStatus(url);
+    }
   },
   onMode: (m) => {
     settings.mode = m;
@@ -178,6 +236,7 @@ const ui = new UI({
   },
   onTrack: (k) => {
     settings.track = k;
+    if (online.isHost) online.setSettings({ track: k });
     audio.start();
     audio.click();
     saveSettings();
@@ -186,6 +245,7 @@ const ui = new UI({
   },
   onDifficulty: (k) => {
     settings.difficulty = k;
+    if (online.isHost) online.setSettings({ difficulty: k });
     audio.start();
     audio.click();
     saveSettings();
@@ -195,6 +255,7 @@ const ui = new UI({
   onPaint: (key) => {
     settings.paint = key;
     applyPaint();
+    if (online.active && !onlineRace) online.setProfile(profile());
     audio.start();
     audio.click();
     saveSettings();
@@ -255,6 +316,113 @@ showRaceBest();
 function showRaceBest() {
   const t = raceBest[`${settings.track}.${settings.difficulty}`];
   ui.setBest(t ? `your best here: ${fmtTime(t.time)} (${ordinal(t.place)})` : '3 laps against 5 rivals');
+}
+
+// ---- online ---------------------------------------------------------------------------------
+
+const online = new Online({
+  lobby: (st) => {
+    ui.updateLobby(st);
+    // keep the host's pickers showing the room's settings
+    if (st.host) {
+      settings.track = st.settings.track;
+      settings.difficulty = st.settings.difficulty;
+      ui.sync(settings);
+    }
+  },
+  start: (cfg) => startRace(cfg.track, cfg),
+  go: () => {
+    if (race && onlineRace && state !== 'rebuilding') beginOnline();
+    else pendingGo = true;
+  },
+  left: (id, name) => {
+    if (!race || !onlineRace) return;
+    race.drop(id);
+    const r = race.racers.find((x) => x.id === id);
+    if (r) r.car.root.visible = false;
+    if (state === 'play') ui.note(`${name || 'someone'} left the race`);
+  },
+  closed: (reason) => {
+    ui.updateLobby(null);
+    ui.setOnlineStatus(reason, true);
+    if (onlineRace) {
+      quitToMenu();
+      setTimeout(() => ui.note(reason), 900);
+    }
+  },
+  lobbyBack: () => {
+    if (onlineRace) quitToMenu();
+  },
+  note: (text) => ui.note(text),
+  status: (text) => ui.setOnlineStatus(text),
+});
+online.botPool = RIVALS;
+
+function profile() {
+  return { name: settings.name, paint: paintColor() };
+}
+
+function inviteLink() {
+  const u = new URL(location.href);
+  u.search = '';
+  u.hash = '';
+  u.searchParams.set('room', online.code || '');
+  if (online.room && online.room.local) u.searchParams.set('net', 'local');
+  return u.toString();
+}
+
+function netError(e) {
+  const m = String((e && (e.type || e.message)) || e);
+  if (/not-found|peer-unavailable/.test(m)) return 'no room with that code. check it and try again';
+  if (/network|server|socket|timeout|unavailable|load/i.test(m)) return "couldn't reach the online server. check your connection";
+  if (/browser-incompatible/.test(m)) return "this browser can't do online play";
+  return `couldn't connect (${m})`;
+}
+
+async function createRoom() {
+  if (online.active) return;
+  audio.start();
+  audio.click();
+  ui.setOnlineBusy(true);
+  ui.setOnlineStatus('opening a room...');
+  try {
+    online.settings = { track: settings.track, difficulty: settings.difficulty, bots: online.settings.bots };
+    await online.create(profile());
+    ui.setOnlineStatus('room open. copy the invite link or share the code');
+  } catch (e) {
+    online.leave();
+    ui.updateLobby(null);
+    ui.setOnlineStatus(netError(e), true);
+  }
+  ui.setOnlineBusy(false);
+}
+
+async function joinRoom(code) {
+  code = cleanCode(code);
+  if (online.active) return;
+  if (code.length < 5) {
+    ui.setOnlineStatus('room codes have 5 letters', true);
+    return;
+  }
+  audio.start();
+  audio.click();
+  ui.setOnlineBusy(true);
+  ui.setOnlineStatus(`joining ${code}...`);
+  try {
+    await online.join(code, profile());
+    ui.setOnlineStatus('joined! waiting for the host to start');
+  } catch (e) {
+    online.leave();
+    ui.updateLobby(null);
+    ui.setOnlineStatus(netError(e), true);
+  }
+  ui.setOnlineBusy(false);
+}
+
+function beginOnline() {
+  pendingGo = false;
+  race.begin();
+  ui.banner(null);
 }
 
 // Audio needs a user gesture; start it on the first one anywhere.
@@ -356,6 +524,15 @@ async function boot() {
   ui.show('title', true);
   last = performance.now();
   requestAnimationFrame(loop);
+
+  // invite links: ?room=CODE opens the online tab and joins
+  const room = cleanCode(new URLSearchParams(location.search).get('room'));
+  if (room.length === 5) {
+    settings.mode = 'online';
+    ui.sync(settings);
+    document.getElementById('mp-code').value = room;
+    joinRoom(room);
+  }
 }
 
 // ---- weather glue -------------------------------------------------------------------------
@@ -397,6 +574,10 @@ function startPlay() {
     startRace(settings.track);
     return;
   }
+  if (settings.mode === 'online') {
+    if (online.isHost) online.startRace();
+    return;
+  }
   audio.start();
   audio.click();
   state = 'play';
@@ -413,6 +594,20 @@ function startPlay() {
 }
 
 function setPause(on) {
+  if (onlineRace) {
+    // online races can't stop: the menu opens over the running race
+    if (on && state === 'play' && !onlineMenu) {
+      onlineMenu = true;
+      ui.show('pause', true);
+      ui.sync(settings);
+    } else if (!on && onlineMenu) {
+      onlineMenu = false;
+      ui.show('pause', false);
+      audio.click();
+    }
+    input.clearQueue();
+    return;
+  }
   if (on && state === 'play') {
     state = 'pause';
     ui.show('pause', true);
@@ -502,12 +697,17 @@ function clearRace() {
   ui.banner(null);
 }
 
-async function startRace(trackKey) {
-  if (state === 'rebuilding' || state === 'loading') return;
+async function startRace(trackKey, cfg = null) {
+  if (state === 'rebuilding' || state === 'loading') {
+    if (cfg) setTimeout(() => startRace(trackKey, cfg), 400);
+    return;
+  }
   audio.start();
   audio.click();
   const def = TRACKS.find((t) => t.key === trackKey) || TRACKS[0];
-  const diff = DIFFICULTIES.find((d) => d.key === settings.difficulty) || DIFFICULTIES[1];
+  const diff = DIFFICULTIES.find((d) => d.key === (cfg ? cfg.difficulty : settings.difficulty)) || DIFFICULTIES[1];
+  pendingGo = false;
+  onlineMenu = false;
   const sameTrack = world && world.isRace && world.def.key === def.key;
   state = 'rebuilding';
   ui.show('title', false);
@@ -526,27 +726,54 @@ async function startRace(trackKey) {
     sparks.clear();
   }
 
-  // racers: you + five rivals in other paints
-  const mine = paintColor().toLowerCase();
-  const rivals = shuffle(RIVALS.filter((r) => r.paint.toLowerCase() !== mine)).slice(0, 5);
-  const racers = [{ car, name: 'you', paint: paintColor(), isPlayer: true }];
-  rivals.forEach((r, k) => {
-    const c = getBotCar(k);
-    c.setPaint(r.paint);
-    scene.add(c.root);
-    racers.push({ car: c, name: r.name, paint: r.paint, isPlayer: false });
-  });
-  raceCars = racers.slice(1).map((r) => r.car);
-  race = new Race(world, racers, def, diff);
-  // you start further back on the harder settings
-  const slot = { easy: 2, normal: 4, hard: 5 }[diff.key] ?? 4;
-  const order = [1, 2, 3, 4, 5];
-  order.splice(slot, 0, 0);
-  race.grid(order);
+  onlineRace = !!cfg;
+  ui.setOnlineRace(onlineRace, online.isHost);
+  if (cfg) {
+    // online: the host's grid, in the host's order
+    const racers = [];
+    let k = 0;
+    for (const r of cfg.racers) {
+      if (r.id === online.myId) {
+        car.setPaint(r.paint);
+        racers.push({ car, id: r.id, name: r.name, paint: r.paint, isPlayer: true, human: true });
+      } else {
+        const c = getBotCar(k++);
+        c.setPaint(r.paint);
+        c.root.visible = true;
+        scene.add(c.root);
+        racers.push({ car: c, id: r.id, name: r.name, paint: r.paint, isPlayer: false, human: !r.bot, puppet: !(r.bot && online.isHost) });
+      }
+    }
+    raceCars = racers.filter((r) => !r.isPlayer).map((r) => r.car);
+    race = new Race(world, racers, def, diff, { online: true });
+    race.raceId = cfg.raceId;
+    race.grid(racers.map((_, i) => i));
+  } else {
+    // racers: you + five rivals in other paints
+    applyPaint();
+    const mine = paintColor().toLowerCase();
+    const rivals = shuffle(RIVALS.filter((r) => r.paint.toLowerCase() !== mine)).slice(0, 5);
+    const racers = [{ car, name: 'you', paint: paintColor(), isPlayer: true }];
+    rivals.forEach((r, k) => {
+      const c = getBotCar(k);
+      c.setPaint(r.paint);
+      c.root.visible = true;
+      scene.add(c.root);
+      racers.push({ car: c, name: r.name, paint: r.paint, isPlayer: false });
+    });
+    raceCars = racers.slice(1).map((r) => r.car);
+    race = new Race(world, racers, def, diff);
+    // you start further back on the harder settings
+    const slot = { easy: 2, normal: 4, hard: 5 }[diff.key] ?? 4;
+    const order = [1, 2, 3, 4, 5];
+    order.splice(slot, 0, 0);
+    race.grid(order);
+  }
   for (const r of race.racers) {
     r.car.step(STEP, IDLE, world);
     r.car.vx = r.car.vz = 0;
     r.car.updateVisual(STEP, world, sky.night);
+    r.car.events.length = 0;
   }
 
   mode = 'race';
@@ -568,7 +795,13 @@ async function startRace(trackKey) {
   ui.setHudVisible(hudOn);
   ui.fadeHints(false);
   minimap.resize();
-  ui.toast(def.name, `${diff.name} race · ${def.laps} laps`);
+  if (cfg) {
+    const people = cfg.racers.filter((r) => !r.bot).length;
+    ui.toast(def.name, `online race · ${people} ${people === 1 ? 'player' : 'players'} · ${def.laps} laps`);
+    online.markLoaded();
+    if (pendingGo) beginOnline();
+    else ui.banner('waiting for everyone...', false, 0);
+  } else ui.toast(def.name, `${diff.name} race · ${def.laps} laps`);
   last = performance.now();
   input.clearQueue();
 }
@@ -581,9 +814,16 @@ async function quitToMenu() {
   ui.show('pause', false);
   ui.show('hud', false);
   clearRace();
+  const wasOnline = onlineRace;
+  onlineRace = false;
+  onlineMenu = false;
+  pendingGo = false;
+  ui.setOnlineRace(false, false);
+  ui.updateTags([]);
   mode = 'endless';
   ui.setMode('endless');
   cruise = false;
+  if (wasOnline) settings.mode = 'online';
   if (wasRace) {
     showLoadingScreen();
     await frame();
@@ -603,6 +843,7 @@ async function quitToMenu() {
   placeCamera(1, true);
   ui.show('title', true);
   ui.sync(settings);
+  ui.updateLobby(online.active ? online._lobbyState() : null);
   showRaceBest();
   last = performance.now();
   input.clearQueue();
@@ -631,7 +872,7 @@ function raceEvents() {
       const k = `${world.def.key}.${race.diff.key}`;
       const prev = raceBest[k];
       const p = race.player;
-      if (!prev || p.finishTime < prev.time) {
+      if (!onlineRace && (!prev || p.finishTime < prev.time)) {
         raceBest[k] = { time: p.finishTime, place: p.place };
         race.newBest = true;
         saveRaceBest(raceBest);
@@ -646,6 +887,11 @@ function raceEvents() {
     resultsShown = true;
     showResults();
   }
+  // online: keep the table fresh while others are still racing
+  if (resultsShown && onlineRace && race.phase !== 'done') {
+    resultsRefresh = (resultsRefresh || 0) + 1;
+    if (resultsRefresh % 30 === 0) showResults();
+  }
   const ww = race.player.wrongWay && !race.player.finished;
   if (ww) ui.banner('wrong way!', true, 0);
   else if (ui._bannerText === 'wrong way!') ui.banner(null);
@@ -658,14 +904,14 @@ function showResults() {
     name: r.name,
     paint: r.paint,
     isPlayer: r.isPlayer,
-    time: r.finished ? fmtTime(r.finishTime) : 'racing...',
+    time: r.dnf ? (r.gone ? 'left' : 'DNF') : r.finished ? fmtTime(r.finishTime) : 'racing...',
     estimated: r.estimated,
     best: isFinite(r.bestLap) ? fmtTime(r.bestLap) : '--',
   }));
   const cheers = ['', 'champion!', 'so close!', 'on the podium!'];
   ui.showResults({
     title: `${ordinal(p.place)} place${p.place === 1 ? '!' : ''}`,
-    sub: `${world.def.name} · ${race.diff.name}`,
+    sub: onlineRace ? `${world.def.name} · online` : `${world.def.name} · ${race.diff.name}`,
     note: race.newBest ? `new best time: ${fmtTime(p.finishTime)}  ${cheers[p.place] || ''}` : cheers[p.place] || 'press race again for a rematch',
     rows,
   });
@@ -738,7 +984,7 @@ function placeCamera(dt, snap = false) {
     _desired.set(car.x - s * c.dist, car.y + c.height, car.z - co * c.dist);
     _lookT.set(car.x + s * c.ahead, car.y + c.lookY, car.z + co * c.ahead);
     fovT = c.fov + (settings.camera === 'far' ? speed * 0.06 : speed * 0.32);
-    if (car.boost > 0) fovT += settings.camera === 'far' ? 3 : 8;
+    if (car.boost > 0) fovT += settings.camera === 'far' ? 2 : 5;
     band = c.band;
     tilt = c.tilt[settings.tilt] ?? c.tilt[1];
   }
@@ -932,11 +1178,11 @@ const carHits = [];
 const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
 function handleActions() {
-  if (input.take('blur') && state === 'play') setPause(true);
+  if (input.take('blur') && state === 'play' && !onlineRace) setPause(true);
   if (state === 'title') {
     if (input.take('start') || input.take('padA')) startPlay();
   } else if (state === 'play') {
-    if (input.take('pause')) setPause(true);
+    if (input.take('pause')) setPause(!onlineMenu);
     if (input.take('reset') && (!race || race.started)) {
       resetCar();
       ui.note(race ? 'back on the track' : 'back on the road');
@@ -948,7 +1194,7 @@ function handleActions() {
         ui.note(cruise ? 'cruise on. steer any time' : 'cruise off');
       }
     }
-    if (race && resultsShown && (input.take('start') || input.take('padA'))) startRace(world.def.key);
+    if (race && resultsShown && !onlineRace && (input.take('start') || input.take('padA'))) startRace(world.def.key);
   } else if (state === 'pause') {
     if (input.take('pause')) setPause(false);
   }
@@ -993,7 +1239,7 @@ function driveInput() {
   const raw = input.poll();
   if (debug.driver && state === 'play') return debug.driver(car, world.road);
   if (state === 'title') return autopilot(14);
-  if (state !== 'play') return IDLE;
+  if (state !== 'play' || onlineMenu) return IDLE;
   // touch: gas is automatic (eases off at a comfy speed) unless braking
   if (touchMode && !raw.brake && raw.throttle === 0) {
     if (race) raw.throttle = 1;
@@ -1016,22 +1262,27 @@ function stepRace(dt) {
   let impact = 0;
   const raw = driveInput();
   const R = race.racers;
+  // other players (and, on a guest, the bots) move from network updates
+  if (onlineRace) online.tick(dt, race, world);
   const inputs = R.map((r) => {
     const i = race.inputFor(r, raw, dt);
     return { throttle: i.throttle, brake: i.brake, steer: i.steer, handbrake: i.handbrake };
   });
   const cars = R.map((r) => r.car);
+  const fixed = R.map((r) => r.puppet || !!r.gone);
+  const me = R.indexOf(race.player);
   acc += dt;
   let n = 0;
   while (acc >= STEP && n < 12) {
     for (let k = 0; k < cars.length; k++) {
+      if (fixed[k]) continue;
       cars[k].step(STEP, inputs[k], world);
       const hit = world.collideCar(cars[k]);
       if (R[k].isPlayer) impact = Math.max(impact, hit);
       world.checkPads(cars[k]);
     }
-    world.collideCars(cars, carHits);
-    impact = Math.max(impact, carHits[0] * 0.6);
+    world.collideCars(cars, carHits, fixed);
+    impact = Math.max(impact, carHits[me] * 0.6);
     acc -= STEP;
     n++;
   }
@@ -1179,6 +1430,7 @@ function loop(now) {
   for (const c of raceCars) c.updateVisual(dt, world, gloom);
   if (world.setNight) world.setNight(gloom);
   placeCamera(dt);
+  if (onlineRace && race && (state === 'play' || state === 'pause')) updateNameTags();
   sky.update(dt, camera, car.root.position);
   if (cloudMat) cloudMat.emissiveIntensity = 0.3 * (1 - sky.night) * (1 - weather.v.overcast * 0.8);
   puffs.material.emissiveIntensity = 0.25 * (1 - sky.night * 0.8);
@@ -1187,6 +1439,33 @@ function loop(now) {
   else if (state === 'play' || state === 'pause') minimap.draw(car, world, cam.yaw);
   audio.updateCar(car, dt, state === 'play');
   post.render(dt);
+}
+
+const _tagV = new THREE.Vector3();
+const _tags = [];
+function updateNameTags() {
+  _tags.length = 0;
+  const w = innerWidth;
+  const h = innerHeight;
+  for (const r of race.racers) {
+    if (r.isPlayer) continue;
+    const c = r.car;
+    const d = Math.hypot(c.x - camera.position.x, c.z - camera.position.z);
+    _tagV.set(c.x, c.y + 1.45, c.z).project(camera);
+    // people are tagged from far away, bots only up close (so a bunched pack stays readable)
+    const range = r.human ? 120 : 28;
+    const visible = !r.gone && c.root.visible && d < range && _tagV.z < 1 && Math.abs(_tagV.x) < 1.1 && Math.abs(_tagV.y) < 1.1;
+    _tags.push({
+      id: r.id || r.name,
+      name: r.name,
+      paint: r.paint,
+      visible,
+      x: ((_tagV.x + 1) / 2) * w,
+      y: ((1 - _tagV.y) / 2) * h,
+      alpha: clamp(1.4 - d / (r.human ? 100 : 30), 0.3, 1),
+    });
+  }
+  ui.updateTags(_tags);
 }
 
 function DRIFT_LEVEL(points) {
@@ -1238,6 +1517,7 @@ window.minidrift = {
   get race() {
     return race;
   },
+  online,
   startRace,
   quitToMenu,
   get mode() {
