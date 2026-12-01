@@ -22,7 +22,29 @@ export class Race {
     this.count = COUNT;
     this.t = 0;
     this.events = [];
-    this.racers = racers.map((r, k) => ({
+    this.racers = racers.map((r, k) => this._record(r, k));
+    this.player = this.racers.find((r) => r.isPlayer);
+    let seed = 11;
+    for (const r of this.racers) {
+      if (!r.isPlayer && !r.puppet) {
+        r.driver = new BotDriver(r.car, world, difficulty, seed++ * 7919);
+        r.car.perf.top = difficulty.top;
+        r.car.perf.accel = difficulty.accel;
+      } else if (r.puppet) {
+        r.car.perf.top = 1;
+        r.car.perf.accel = 1;
+      }
+    }
+    // the player also gets a driver: it takes over after the finish line
+    this.player.driver = new BotDriver(this.player.car, world, { ...difficulty, corner: 0.95, boost: 0.6, mistakes: 0 }, 4242);
+    this.lastLit = -1;
+    this.throttleAt = null;
+    this.impacts = [];
+    this.placeShown = 0;
+  }
+
+  _record(r, k) {
+    return {
       ...r,
       human: !!(r.human || r.isPlayer),
       puppet: !!r.puppet,
@@ -42,25 +64,69 @@ export class Race {
       q: {},
       speedSum: 0,
       speedN: 0,
-    }));
-    this.player = this.racers.find((r) => r.isPlayer);
-    let seed = 11;
-    for (const r of this.racers) {
-      if (!r.isPlayer && !r.puppet) {
-        r.driver = new BotDriver(r.car, world, difficulty, seed++ * 7919);
-        r.car.perf.top = difficulty.top;
-        r.car.perf.accel = difficulty.accel;
-      } else if (r.puppet) {
-        r.car.perf.top = 1;
-        r.car.perf.accel = 1;
-      }
-    }
-    // the player also gets a driver: it takes over after the finish line
-    this.player.driver = new BotDriver(this.player.car, world, { ...difficulty, corner: 0.95, boost: 0.6, mistakes: 0 }, 4242);
-    this.lastLit = -1;
-    this.throttleAt = null;
-    this.impacts = [];
-    this.placeShown = 0;
+    };
+  }
+
+  // ---- online: seats changing hands mid-race --------------------------------------------
+
+  // someone new on the track mid-race (their car moves from network updates)
+  addRacer(info) {
+    const r = this._record(info, this.racers.length);
+    r.car.perf.top = 1;
+    r.car.perf.accel = 1;
+    this.racers.push(r);
+    return r;
+  }
+
+  // a remote person takes this car over: from now on it moves from their updates
+  toRemote(r) {
+    r.driver = null;
+    r.puppet = true;
+    r.human = true;
+    r.away = false;
+    r.gone = false;
+    r.car.perf.top = 1;
+    r.car.perf.accel = 1;
+  }
+
+  // the host's bot takes this car over (its driver dropped out and may come back)
+  toBot(r, seed = 1) {
+    r.driver = new BotDriver(r.car, this.world, this.diff, 9973 * seed + 17);
+    r.puppet = false;
+    r.human = false;
+    r.away = true;
+    r.stuckT = 0;
+    r.wrongT = 0;
+    const car = r.car;
+    car.perf.top = this.diff.top;
+    car.perf.accel = this.diff.accel;
+    car.lastG = null; // re-seat on the ground
+    car.w = 0;
+    car.hbPrev = false;
+    car.phiPrev = Math.atan2(car.vx, car.vz);
+  }
+
+  // join a race that's already going: take the host's clock
+  resumeAt(d) {
+    this.t = d.t;
+    this.count = d.count;
+    if (d.phase === 'race' || d.phase === 'done') {
+      this.phase = 'race';
+      this.lastLit = 5;
+      this.world.setStartLights(0);
+    } else if (d.phase === 'countdown') this.phase = 'countdown';
+  }
+
+  // ...and your seat's place on the track (the lap you land in doesn't count for best lap)
+  adoptProgress(r, p) {
+    r.fi = p[0];
+    r.lap = p[1];
+    r.prog = (r.lap - 1) * this.track.n + r.fi;
+    r.lapStart = this.t;
+    r.partial = true;
+    r.finished = false;
+    r.stuckT = 0;
+    r.wrongT = 0;
   }
 
   // put everyone on the grid. order: array of racer indices, pole first
@@ -237,10 +303,14 @@ export class Race {
 
   _lapUp(r) {
     r.lap++;
+    const partial = !!r.partial;
     if (r.lap >= 2 && !r.finished) {
-      const lt = this.t - r.lapStart;
-      r.lastLap = lt;
-      if (lt < r.bestLap) r.bestLap = lt;
+      r.partial = false;
+      if (!partial) {
+        const lt = this.t - r.lapStart;
+        r.lastLap = lt;
+        if (lt < r.bestLap) r.bestLap = lt;
+      }
     }
     r.lapStart = this.t;
     if (r.lap > this.laps && !r.finished) {
@@ -248,7 +318,7 @@ export class Race {
       r.finishTime = this.t;
       if (r.isPlayer) this.events.push({ type: 'finish', place: r.place });
     } else if (r.isPlayer && r.lap >= 1) {
-      this.events.push({ type: 'lap', lap: r.lap, final: r.lap === this.laps, time: r.lap >= 2 ? r.lastLap : 0 });
+      this.events.push({ type: 'lap', lap: r.lap, final: r.lap === this.laps, time: r.lap >= 2 && !partial ? r.lastLap : 0 });
     }
   }
 
@@ -273,11 +343,14 @@ export class Race {
     if (p[4]) r.bestLap = p[4];
   }
 
-  // a person left mid-race
+  // a person left mid-race for good
   drop(id) {
     const r = this.racers.find((x) => x.id === id);
     if (!r || r.isPlayer) return;
     r.gone = true;
+    r.human = false;
+    r.driver = null;
+    r.puppet = true;
     if (!r.finished) {
       r.finished = true;
       r.dnf = true;

@@ -16,8 +16,12 @@ A tiny low-poly drifting game that runs in your browser. Cruise an endless road,
 
 - Race friends over the internet: one player creates a room and shares the 5-letter code or the invite link, the others join
 - Up to 6 players. The host picks the track and whether bots fill the empty grid spots
+- Join any time: arrive mid-race and you take over a bot's car (or line up behind the pack if there are no bots)
+- Drop out and come back: if your connection blips or you refresh the page, a bot keeps your seat warm and you get your car back when you reconnect, which happens on its own
+- The race keeps running when a player (even the host) switches to another tab; autopilot holds their wheel until they're back
 - Each player drives their own car on their own machine and sends its position about 20 times a second. The host also runs the bots and relays everything, and other cars are smoothed so they glide instead of jumping
 - Peer to peer over WebRTC. [PeerJS](https://peerjs.com) (vendored in `vendor/peerjs`) uses its free public server to introduce players, plus public STUN/TURN servers when a direct connection isn't possible
+- Strict networks (some school, office and hotel wifi) can still block the connection. To get through those, add your own TURN server on port 443 in `src/netconfig.js`
 
 ### Endless drive
 

@@ -90,6 +90,7 @@ export class MiniMap {
     // racers (player last so it's on top)
     const list = [...racers].sort((a, c) => (a.isPlayer ? 1 : 0) - (c.isPlayer ? 1 : 0));
     for (const r of list) {
+      if (r.gone) continue;
       const x = X(r.car.x);
       const y = Y(r.car.z);
       ctx.beginPath();

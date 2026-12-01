@@ -576,6 +576,28 @@ export class Car {
     }
   }
 
+  // take over a car from a received state and carry on driving it here (joining mid-race)
+  adopt(s) {
+    this.applyState(s, 0);
+    this.drifting = false;
+    this.charge = 0;
+    this.chargeLevel = 0;
+    this.botCharge = 0;
+    this.trick = null;
+    this.tricks = 0;
+    this.steer = 0;
+    this.w = 0;
+    this.vy = 0;
+    this.vyG = 0;
+    this.hbPrev = false;
+    this.grip = CAR.gripRoad;
+    this.phiPrev = Math.atan2(this.vx, this.vz) || this.yaw;
+    this.phiDot = 0;
+    this.lastG = null; // settles onto the ground on the next step
+    this.airborne = false;
+    this.jumpAir = false;
+  }
+
   _trickTotal() {
     const a = this.trickAngle;
     return { x: a.x, y: a.y, z: a.z };

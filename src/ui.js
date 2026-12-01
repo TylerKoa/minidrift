@@ -224,10 +224,10 @@ export class UI {
       li.innerHTML = `<span class="d"></span><span class="nm"></span>`;
       li.querySelector('.d').style.background = p.paint;
       li.querySelector('.nm').textContent = p.name;
-      if (p.host || p.waiting) {
+      if (p.host || p.waiting || p.away) {
         const t = document.createElement('span');
         t.className = 'badge';
-        t.textContent = p.host ? 'host' : 'next race';
+        t.textContent = p.host ? 'host' : p.away ? 'away' : 'next race';
         li.appendChild(t);
       }
       ul.appendChild(li);
@@ -235,7 +235,7 @@ export class UI {
     const tr = TRACKS.find((t) => t.key === st.settings.track);
     const df = DIFFICULTIES.find((d) => d.key === st.settings.difficulty);
     $('#mp-guest').textContent = st.inRace
-      ? 'a race is on. you will join the next one'
+      ? 'a race is on. you will be in the next one'
       : `${tr ? tr.name : ''} · ${st.settings.bots ? `${df ? df.name : ''} bots` : 'no bots'}. waiting for the host to start`;
     const mark = (sel, v) => document.querySelectorAll(sel).forEach((x) => x.classList.toggle('on', x.dataset.v === String(v)));
     mark('#seg-bots button', st.settings.bots ? 'on' : 'off');
@@ -314,7 +314,7 @@ export class UI {
       L.rplace = pl;
     }
     set('rof', e.placeOf, `/ ${d.count}`);
-    const sig = d.standings.map((r) => `${r.name}${r.finished ? '!' : ''}`).join(',');
+    const sig = d.standings.map((r) => `${r.name}${r.finished ? '!' : ''}${r.away ? '~' : ''}`).join(',');
     if (L.rstand !== sig) {
       L.rstand = sig;
       e.standings.innerHTML = '';
@@ -324,7 +324,7 @@ export class UI {
         if (r.finished) li.classList.add('done');
         li.innerHTML = `<span class="n">${k + 1}</span><span class="d"></span><span class="nm"></span>`;
         li.querySelector('.d').style.background = r.paint;
-        li.querySelector('.nm').textContent = r.name;
+        li.querySelector('.nm').textContent = r.away ? `${r.name} (away)` : r.name;
         e.standings.appendChild(li);
       });
     }

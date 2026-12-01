@@ -4,7 +4,9 @@
 //
 // For local testing, ?net=local swaps WebRTC for a BroadcastChannel between tabs.
 
-export const PROTOCOL = 1;
+import { ICE_SERVERS } from './netconfig.js';
+
+export const PROTOCOL = 2;
 const PREFIX = 'minidrift-v1-';
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const MAX_PLAYERS = 6;
@@ -44,15 +46,16 @@ function loadPeerJS() {
 // A conn gives: send(obj), on('data'|'close'|'open', fn), close(), peer (remote id).
 
 class PeerTransport {
-  async open(id) {
+  async open(id, timeout = 15000) {
     const { Peer } = await loadPeerJS();
     return new Promise((resolve, reject) => {
-      const peer = id ? new Peer(id, { debug: 0 }) : new Peer({ debug: 0 });
+      const opts = { debug: 0, config: { iceServers: ICE_SERVERS, sdpSemantics: 'unified-plan' } };
+      const peer = id ? new Peer(id, opts) : new Peer(opts);
       this.peer = peer;
       let opened = false;
       const t = setTimeout(() => {
-        if (!opened) reject(new Error('timeout'));
-      }, 15000);
+        if (!opened) reject(new Error('server-timeout'));
+      }, timeout);
       peer.on('open', (pid) => {
         opened = true;
         clearTimeout(t);
@@ -80,24 +83,35 @@ class PeerTransport {
     this._onConn = fn;
   }
 
-  connect(id) {
+  connect(id, timeout = 15000) {
     return new Promise((resolve, reject) => {
       const c = this.peer.connect(id, { reliable: true, serialization: 'json' });
       const conn = wrapPeerConn(c);
-      const t = setTimeout(() => reject(new Error('timeout')), 15000);
-      c.on('open', () => {
+      let done = false;
+      const fail = (why) => {
+        if (done) return;
+        done = true;
         clearTimeout(t);
+        clearInterval(watch);
+        reject(new Error(why));
+      };
+      // the server answered (or we'd have "not-found") but no path to the host opened:
+      // that's a network that blocks peer-to-peer traffic
+      const t = setTimeout(() => fail('p2p-blocked'), timeout);
+      const watch = setInterval(() => {
+        const pc = c.peerConnection;
+        if (pc && pc.iceConnectionState === 'failed') fail('p2p-blocked');
+      }, 500);
+      c.on('open', () => {
+        if (done) return;
+        done = true;
+        clearTimeout(t);
+        clearInterval(watch);
         resolve(conn);
       });
-      c.on('error', (e) => {
-        clearTimeout(t);
-        reject(e);
-      });
+      c.on('error', (e) => fail((e && e.type) || 'error'));
       this.peer.on('error', (e) => {
-        if (e && e.type === 'peer-unavailable') {
-          clearTimeout(t);
-          reject(new Error('not-found'));
-        }
+        if (e && e.type === 'peer-unavailable') fail('not-found');
       });
     });
   }
@@ -138,15 +152,42 @@ class LocalTransport {
     this.id = id || `p${Math.random().toString(36).slice(2, 9)}`;
     this.bc = new BroadcastChannel('minidrift-net');
     this.conns = new Map();
+    if (id) {
+      // one host per code, like the real server
+      const taken = await new Promise((resolve) => {
+        const probe = new BroadcastChannel('minidrift-net');
+        const t = setTimeout(() => {
+          probe.close();
+          resolve(false);
+        }, 150);
+        probe.onmessage = (e) => {
+          if (e.data.k === 'here' && e.data.from === id) {
+            clearTimeout(t);
+            probe.close();
+            resolve(true);
+          }
+        };
+        probe.postMessage({ k: 'who', to: id });
+      });
+      if (taken) {
+        this.bc.close();
+        this.bc = null;
+        const err = new Error('unavailable-id');
+        err.type = 'unavailable-id';
+        throw err;
+      }
+    }
     this.bc.onmessage = (e) => {
       const m = e.data;
       if (m.to !== this.id) return;
-      if (m.k === 'syn') {
+      if (m.k === 'who') {
+        this.bc.postMessage({ k: 'here', from: this.id });
+      } else if (m.k === 'syn') {
         if (!this._onConn) return;
         const conn = this._mk(m.from);
-        this.bc.postMessage({ k: 'ack', to: m.from, from: this.id });
         this._onConn(conn);
-        setTimeout(() => conn._emit('open'), 0);
+        conn._emit('open'); // open before any data can arrive, like the real thing
+        this.bc.postMessage({ k: 'ack', to: m.from, from: this.id });
       } else if (m.k === 'ack') {
         const p = this._pending && this._pending.get(m.from);
         if (p) {
@@ -239,16 +280,20 @@ export class Room {
     return this.local ? new LocalTransport() : new PeerTransport();
   }
 
-  // become the host of a new room. returns the room code
-  async host() {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const code = makeCode();
+  // become the host of a new room (or reopen one of ours after a page refresh). returns the code
+  async host(reuse = null) {
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const code = reuse || makeCode();
       const tr = this._transport();
       try {
         await tr.open(PREFIX + code);
       } catch (e) {
         tr.close();
-        if (e && e.type === 'unavailable-id') continue; // code taken, roll another
+        if (e && e.type === 'unavailable-id') {
+          // a fresh code: roll another. our old code: the server may need a moment to let go of it
+          if (reuse) await new Promise((r) => setTimeout(r, 1500));
+          continue;
+        }
         throw e;
       }
       this.tr = tr;
@@ -276,13 +321,13 @@ export class Room {
     });
   }
 
-  async join(code) {
+  async join(code, timeout = 15000) {
     const tr = this._transport();
-    this.id = await tr.open(null);
     this.tr = tr;
     let conn;
     try {
-      conn = await tr.connect(PREFIX + code);
+      this.id = await tr.open(null, timeout);
+      conn = await tr.connect(PREFIX + code, timeout);
     } catch (e) {
       tr.close();
       this.tr = null;

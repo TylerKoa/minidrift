@@ -17,8 +17,19 @@ const CHUNK = 60;
 const SIDEWALK = 4.5;
 const CURB = 0.18;
 
-// yield to the browser between build steps (lets the loading bar paint)
-const frame = () => new Promise((r) => setTimeout(r, 0));
+// yield to the browser between build steps (lets the loading bar paint). a message channel
+// rather than a timer, because timers crawl in background tabs and an online race may start
+// while this tab is hidden
+const frame = () =>
+  new Promise((r) => {
+    if (typeof MessageChannel === 'undefined') return setTimeout(r, 0);
+    const ch = new MessageChannel();
+    ch.port1.onmessage = () => {
+      ch.port1.close();
+      r();
+    };
+    ch.port2.postMessage(0);
+  });
 
 // a custom "biome" so the Blender props get forest-y colors
 const WOODS_BIOME = {

@@ -7,7 +7,8 @@ import { World } from './world.js';
 import { RaceWorld } from './raceworld.js';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
-import { Online } from './online.js';
+import { Online, lastRoom } from './online.js';
+import { seatChange, resumeRace } from './seats.js';
 import { cleanCode } from './net.js';
 import { PropLibrary } from './props.js';
 import { Car, BOOST_COLORS } from './car.js';
@@ -330,21 +331,36 @@ const online = new Online({
       ui.sync(settings);
     }
   },
-  start: (cfg) => startRace(cfg.track, cfg),
+  start: (cfg, joining) => startRace(cfg.track, cfg, joining),
   go: () => {
     if (race && onlineRace && state !== 'rebuilding') beginOnline();
     else pendingGo = true;
   },
-  left: (id, name) => {
-    if (!race || !onlineRace) return;
-    race.drop(id);
-    const r = race.racers.find((x) => x.id === id);
-    if (r) r.car.root.visible = false;
-    if (state === 'play') ui.note(`${name || 'someone'} left the race`);
+  resume: (d) => applyResume(d),
+  seat: (seat, kind, s, p, was) => applySeat(seat, kind, s, p, was),
+  // can someone still drop into the race the host is running?
+  canJoin: () => !!(race && onlineRace && state === 'play' && race.phase !== 'done'),
+  // which of these (bot) seats should a late joiner take over: the one furthest back
+  pickSeat: (ids) => {
+    if (!race) return null;
+    const c = race.racers.filter((r) => ids.includes(r.id) && !r.finished && !r.gone && !r.isPlayer);
+    c.sort((x, y) => x.prog - y.prog);
+    return c.length ? c[0].id : null;
+  },
+  clock: () => ({ t: race.t, phase: race.phase, count: race.count, s: null, p: null }),
+  reconnecting: (on) => {
+    if (on) {
+      ui.setOnlineStatus('lost the connection. reconnecting...');
+      if (onlineRace && state === 'play') ui.banner('reconnecting...', true, 0);
+    } else {
+      ui.setOnlineStatus('reconnected');
+      if (ui._bannerText === 'reconnecting...') ui.banner(null);
+    }
   },
   closed: (reason) => {
     ui.updateLobby(null);
     ui.setOnlineStatus(reason, true);
+    if (ui._bannerText === 'reconnecting...') ui.banner(null);
     if (onlineRace) {
       quitToMenu();
       setTimeout(() => ui.note(reason), 900);
@@ -373,22 +389,26 @@ function inviteLink() {
 
 function netError(e) {
   const m = String((e && (e.type || e.message)) || e);
+  if (/p2p-blocked/.test(m)) return 'found the room, but this network is blocking the link to the host. try another wifi or a phone hotspot';
   if (/not-found|peer-unavailable/.test(m)) return 'no room with that code. check it and try again';
+  if (/no-code|unavailable-id/.test(m)) return "couldn't open the room. try again";
   if (/network|server|socket|timeout|unavailable|load/i.test(m)) return "couldn't reach the online server. check your connection";
   if (/browser-incompatible/.test(m)) return "this browser can't do online play";
   return `couldn't connect (${m})`;
 }
 
-async function createRoom() {
+// reuse: reopen our own room under the same code (after a page refresh)
+async function createRoom(reuse = null) {
   if (online.active) return;
   audio.start();
-  audio.click();
+  if (!reuse) audio.click();
   ui.setOnlineBusy(true);
-  ui.setOnlineStatus('opening a room...');
+  ui.setOnlineStatus(reuse ? `reopening room ${reuse}...` : 'opening a room...');
   try {
     online.settings = { track: settings.track, difficulty: settings.difficulty, bots: online.settings.bots };
-    await online.create(profile());
-    ui.setOnlineStatus('room open. copy the invite link or share the code');
+    await online.create(profile(), reuse);
+    ensureTicker();
+    ui.setOnlineStatus(reuse ? 'room reopened. anyone who was here can hop back in' : 'room open. copy the invite link or share the code');
   } catch (e) {
     online.leave();
     ui.updateLobby(null);
@@ -397,7 +417,7 @@ async function createRoom() {
   ui.setOnlineBusy(false);
 }
 
-async function joinRoom(code) {
+async function joinRoom(code, again = false) {
   code = cleanCode(code);
   if (online.active) return;
   if (code.length < 5) {
@@ -405,16 +425,17 @@ async function joinRoom(code) {
     return;
   }
   audio.start();
-  audio.click();
+  if (!again) audio.click();
   ui.setOnlineBusy(true);
-  ui.setOnlineStatus(`joining ${code}...`);
+  ui.setOnlineStatus(again ? `rejoining ${code}...` : `joining ${code}...`);
   try {
     await online.join(code, profile());
+    ensureTicker();
     ui.setOnlineStatus('joined! waiting for the host to start');
   } catch (e) {
     online.leave();
     ui.updateLobby(null);
-    ui.setOnlineStatus(netError(e), true);
+    ui.setOnlineStatus(again ? 'that room is gone' : netError(e), !again);
   }
   ui.setOnlineBusy(false);
 }
@@ -423,6 +444,103 @@ function beginOnline() {
   pendingGo = false;
   race.begin();
   ui.banner(null);
+}
+
+// The host's clock, and (when dropping into a race that's already going) my seat's car.
+function applyResume(d) {
+  if (!race || !onlineRace) return;
+  const handed = resumeRace(race, car, d);
+  if (d.phase !== 'wait') {
+    pendingGo = false;
+    ui.banner(null);
+  }
+  if (!handed) return;
+  skids.breakTrail(0);
+  skids.breakTrail(1);
+  placeCamera(1, true);
+  if (race.started) ui.toast(world.def.name, "you're in. go go go!");
+}
+
+// A seat changed hands mid-race (see seats.js).
+function applySeat(seat, kind, s, p, was) {
+  if (!race || !onlineRace) return null;
+  const ctx = {
+    race,
+    world,
+    host: online.isHost,
+    newCar: () => {
+      const c = getBotCar(raceCars.length);
+      c.root.visible = true;
+      scene.add(c.root);
+      raceCars.push(c);
+      c.surfaceGrip = car.surfaceGrip;
+      return c;
+    },
+    note: (text) => {
+      if (state === 'play') ui.note(text);
+    },
+  };
+  return seatChange(ctx, seat, kind, s, p, was);
+}
+
+// ---- staying alive in the background ------------------------------------------------------
+// Browsers stop drawing hidden tabs, which used to freeze an online race (and, on the host,
+// everyone's bots). A worker's timer keeps ticking in the background, so the race carries on.
+
+let ticker = null;
+function ensureTicker() {
+  if (ticker) return;
+  try {
+    const src = 'setInterval(function () { postMessage(0); }, 33);';
+    ticker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    ticker.onmessage = backgroundTick;
+  } catch {
+    ticker = setInterval(backgroundTick, 250);
+  }
+}
+
+function backgroundTick() {
+  if (!document.hidden) return; // the normal loop is running
+  online.pump();
+  if (!onlineRace || !race || state !== 'play') return;
+  const t = performance.now();
+  const dt = Math.min(0.1, (t - last) / 1000);
+  last = t;
+  if (!(dt > 0)) return;
+  stepRace(dt);
+  raceEvents();
+  car.events.length = 0;
+  for (const c of raceCars) c.events.length = 0;
+}
+
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    hiddenAt = performance.now();
+    return;
+  }
+  last = performance.now();
+  if (onlineRace && race) {
+    holdScreen(true);
+    if (race.started && !race.player.finished && performance.now() - hiddenAt > 1500) ui.note('autopilot drove while you were away');
+  }
+});
+
+// keep a phone's screen from dimming mid-race
+let wakeLock = null;
+async function holdScreen(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock && !document.hidden) {
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => (wakeLock = null));
+    } else if (!on && wakeLock) {
+      const w = wakeLock;
+      wakeLock = null;
+      await w.release();
+    }
+  } catch {
+    /* not supported or not allowed: no harm */
+  }
 }
 
 // Audio needs a user gesture; start it on the first one anywhere.
@@ -453,7 +571,19 @@ function loadGLB(url) {
   });
 }
 
-const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+// next frame (or shortly, if the tab is hidden and frames aren't coming)
+const frame = () =>
+  new Promise((r) => {
+    let done = false;
+    const go = () => {
+      if (!done) {
+        done = true;
+        r();
+      }
+    };
+    requestAnimationFrame(go);
+    setTimeout(go, 150);
+  });
 
 // Build all chunks around the car before showing it. Progress goes from p0 to p1.
 async function buildAround(x, z, idx, p0, p1) {
@@ -525,9 +655,16 @@ async function boot() {
   last = performance.now();
   requestAnimationFrame(loop);
 
-  // invite links: ?room=CODE opens the online tab and joins
+  // invite links: ?room=CODE opens the online tab and joins.
+  // after a refresh, hop back into the room this tab was in (and reopen it if we were hosting)
   const room = cleanCode(new URLSearchParams(location.search).get('room'));
-  if (room.length === 5) {
+  const prev = lastRoom();
+  if (prev && (room.length < 5 || prev.code === room)) {
+    settings.mode = 'online';
+    ui.sync(settings);
+    if (prev.role === 'host') createRoom(prev.code);
+    else joinRoom(prev.code, true);
+  } else if (room.length === 5) {
     settings.mode = 'online';
     ui.sync(settings);
     document.getElementById('mp-code').value = room;
@@ -697,9 +834,9 @@ function clearRace() {
   ui.banner(null);
 }
 
-async function startRace(trackKey, cfg = null) {
+async function startRace(trackKey, cfg = null, joining = false) {
   if (state === 'rebuilding' || state === 'loading') {
-    if (cfg) setTimeout(() => startRace(trackKey, cfg), 400);
+    if (cfg) setTimeout(() => startRace(trackKey, cfg, joining), 400);
     return;
   }
   audio.start();
@@ -729,25 +866,34 @@ async function startRace(trackKey, cfg = null) {
   onlineRace = !!cfg;
   ui.setOnlineRace(onlineRace, online.isHost);
   if (cfg) {
-    // online: the host's grid, in the host's order
+    // online: the host's grid, in the host's order. each seat is a person or a bot
     const racers = [];
     let k = 0;
     for (const r of cfg.racers) {
-      if (r.id === online.myId) {
+      if (r.pid && r.pid === online.myId) {
         car.setPaint(r.paint);
         racers.push({ car, id: r.id, name: r.name, paint: r.paint, isPlayer: true, human: true });
       } else {
         const c = getBotCar(k++);
         c.setPaint(r.paint);
-        c.root.visible = true;
+        c.root.visible = !r.gone;
         scene.add(c.root);
-        racers.push({ car: c, id: r.id, name: r.name, paint: r.paint, isPlayer: false, human: !r.bot, puppet: !(r.bot && online.isHost) });
+        racers.push({ car: c, id: r.id, name: r.name, paint: r.paint, isPlayer: false, human: !r.bot, away: !!r.away, puppet: !(r.bot && online.isHost) });
       }
+    }
+    if (!racers.some((r) => r.isPlayer)) {
+      // no seat for us after all (the room moved on while we were loading)
+      for (const r of racers) r.car.root.removeFromParent();
+      state = 'play';
+      onlineRace = true;
+      quitToMenu();
+      return;
     }
     raceCars = racers.filter((r) => !r.isPlayer).map((r) => r.car);
     race = new Race(world, racers, def, diff, { online: true });
     race.raceId = cfg.raceId;
     race.grid(racers.map((_, i) => i));
+    for (const r of cfg.racers) if (r.gone) race.drop(r.id);
   } else {
     // racers: you + five rivals in other paints
     applyPaint();
@@ -796,11 +942,17 @@ async function startRace(trackKey, cfg = null) {
   ui.fadeHints(false);
   minimap.resize();
   if (cfg) {
-    const people = cfg.racers.filter((r) => !r.bot).length;
-    ui.toast(def.name, `online race · ${people} ${people === 1 ? 'player' : 'players'} · ${def.laps} laps`);
+    if (!online.cfg || online.cfg.raceId !== cfg.raceId) {
+      // the room closed or moved on while this track was loading
+      quitToMenu();
+      return;
+    }
+    const people = cfg.racers.filter((r) => !r.bot && !r.gone).length;
+    ui.toast(def.name, joining ? 'joining the race...' : `online race · ${people} ${people === 1 ? 'player' : 'players'} · ${def.laps} laps`);
+    holdScreen(true);
     online.markLoaded();
     if (pendingGo) beginOnline();
-    else ui.banner('waiting for everyone...', false, 0);
+    else ui.banner(joining ? 'joining the race...' : 'waiting for everyone...', false, 0);
   } else ui.toast(def.name, `${diff.name} race · ${def.laps} laps`);
   last = performance.now();
   input.clearQueue();
@@ -820,6 +972,7 @@ async function quitToMenu() {
   pendingGo = false;
   ui.setOnlineRace(false, false);
   ui.updateTags([]);
+  holdScreen(false);
   mode = 'endless';
   ui.setMode('endless');
   cruise = false;
@@ -901,7 +1054,7 @@ function showResults() {
   const p = race.player;
   const rows = race.standings().map((r) => ({
     place: r.place,
-    name: r.name,
+    name: r.away ? `${r.name} (away)` : r.name,
     paint: r.paint,
     isPlayer: r.isPlayer,
     time: r.dnf ? (r.gone ? 'left' : 'DNF') : r.finished ? fmtTime(r.finishTime) : 'racing...',
@@ -1240,6 +1393,11 @@ function driveInput() {
   if (debug.driver && state === 'play') return debug.driver(car, world.road);
   if (state === 'title') return autopilot(14);
   if (state !== 'play' || onlineMenu) return IDLE;
+  // online and tabbed away: autopilot holds the wheel so the car isn't a parked obstacle
+  if (onlineRace && race && document.hidden && race.started) {
+    const me = race.player;
+    return me.driver.drive(1 / 30, { racers: race.racers, self: me, traffic: world.traffic });
+  }
   // touch: gas is automatic (eases off at a comfy speed) unless braking
   if (touchMode && !raw.brake && raw.throttle === 0) {
     if (race) raw.throttle = 1;
@@ -1298,6 +1456,7 @@ function loop(now) {
   last = now;
   if (!(dt > 0)) dt = 1 / 60;
   dt = Math.min(dt, 0.1);
+  online.pump(); // keep the line to the room alive, even while a track is loading
   if (state === 'rebuilding') {
     post.render(dt);
     return;
@@ -1457,7 +1616,7 @@ function updateNameTags() {
     const visible = !r.gone && c.root.visible && d < range && _tagV.z < 1 && Math.abs(_tagV.x) < 1.1 && Math.abs(_tagV.y) < 1.1;
     _tags.push({
       id: r.id || r.name,
-      name: r.name,
+      name: r.away ? `${r.name} (away)` : r.name,
       paint: r.paint,
       visible,
       x: ((_tagV.x + 1) / 2) * w,
