@@ -4,6 +4,12 @@ A tiny low-poly drifting game that runs in your browser. Cruise an endless road,
 
 **Play:** https://tylerkoa.github.io/minidrift/
 
+### Garage
+
+- Three cars: the **Pocket Coupe** (the all-rounder), the **Kaiju GT** (a long-hood bruiser with four round tail lights, fastest flat out) and the **Trail Buddy** (a boxy 4x4 that shrugs off grass and mud)
+- Bolt-on mods for any car: a widebody kit, a spoiler or an over-the-top XL wing, and an XL exhaust that throws bigger flames
+- Mods are for looks; each car drives a little differently. Your build is saved, rivals turn up in random builds, and online everyone sees everyone's car
+
 ### Kart race mode
 
 - Three tracks: **Mudwood Trail** (a muddy dirt road through the pines, with hills and puddles), **Sunset Grand Prix** (a wide, fast circuit with kerbs, tire walls and grandstands) and **Downtown Rush** (busy city streets with traffic to dodge)
@@ -41,4 +47,4 @@ WASD or the arrow keys drive. Hold space to drift and let go to fire the turbo. 
 - Built with [three.js](https://threejs.org) (MIT license, see `vendor/three/LICENSE`)
 - [PeerJS](https://peerjs.com) for online play (MIT license, see `vendor/peerjs/LICENSE`)
 - [Fredoka](https://fonts.google.com/specimen/Fredoka) font (SIL Open Font License, see `fonts/OFL.txt`)
-- The car and props are modeled procedurally in Blender. All music and sounds are synthesized live in the browser.
+- The coupe and props are modeled procedurally in Blender; the other cars and all the mods are built in code (`src/carmodels.js`). All music and sounds are synthesized live in the browser.

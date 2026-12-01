@@ -6,7 +6,7 @@
 
 import { ICE_SERVERS } from './netconfig.js';
 
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 const PREFIX = 'minidrift-v1-';
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 export const MAX_PLAYERS = 6;

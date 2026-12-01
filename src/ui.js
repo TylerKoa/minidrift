@@ -4,6 +4,7 @@ import { PAINTS, VIBES } from './config.js';
 import { tierFor } from './score.js';
 import { WEATHERS } from './weather.js';
 import { TRACKS, DIFFICULTIES } from './tracks.js';
+import { BODIES, KITS, WINGS, PIPES } from './carmodels.js';
 import { ordinal, fmtTime } from './race.js';
 
 const TRACK_ICONS = {
@@ -84,6 +85,36 @@ export class UI {
     $('#btn-next').addEventListener('click', () => h.onNextTrack());
     $('#btn-res-menu').addEventListener('click', () => h.onMenu());
     $('#mode-tabs').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => h.onMode(b.dataset.v)));
+    // garage
+    $('#btn-garage').addEventListener('click', () => h.onGarage(true));
+    $('#btn-garage-done').addEventListener('click', () => h.onGarage(false));
+    const bar = (v, lo, hi) => Math.round(Math.max(0.08, Math.min(1, (v - lo) / (hi - lo))) * 100);
+    for (const c of BODIES) {
+      const b = document.createElement('button');
+      b.className = 'car-btn';
+      b.dataset.v = c.key;
+      b.innerHTML = `<span class="cn"></span><span class="stats">speed<span class="bar"><i></i></span>launch<span class="bar"><i></i></span>off-road<span class="bar"><i></i></span></span><span class="cb"></span>`;
+      b.querySelector('.cn').textContent = c.name;
+      b.querySelector('.cb').textContent = c.blurb;
+      const bars = b.querySelectorAll('.bar i');
+      bars[0].style.width = `${bar(c.stats.top, 0.93, 1.04)}%`;
+      bars[1].style.width = `${bar(c.stats.accel, 0.86, 1.09)}%`;
+      bars[2].style.width = `${bar(c.stats.offroad, 0.5, 1.8)}%`;
+      b.addEventListener('click', () => h.onLook({ body: c.key }));
+      $('#car-list').appendChild(b);
+    }
+    const lookSeg = (id, list, key) => {
+      for (const o of list) {
+        const b = document.createElement('button');
+        b.textContent = o.name;
+        b.dataset.v = o.v;
+        b.addEventListener('click', () => h.onLook({ [key]: o.v }));
+        $(id).appendChild(b);
+      }
+    };
+    lookSeg('#seg-kit', KITS, 'kit');
+    lookSeg('#seg-wing', WINGS, 'wing');
+    lookSeg('#seg-pipes', PIPES, 'pipes');
     // online
     $('#mp-create').addEventListener('click', () => h.onCreateRoom());
     $('#mp-join').addEventListener('click', () => h.onJoinRoom($('#mp-code').value));
@@ -178,6 +209,14 @@ export class UI {
     mark('#seg-cam button', s.camera);
     mark('#seg-tilt button', s.tilt);
     mark('#mode-tabs button', s.mode);
+    const look = s.look || {};
+    mark('#car-list .car-btn', look.body);
+    mark('#seg-kit button', look.kit || 0);
+    mark('#seg-wing button', look.wing || 0);
+    mark('#seg-pipes button', look.pipes || 0);
+    const body = BODIES.find((b) => b.key === look.body) || BODIES[0];
+    const mods = (look.kit ? 1 : 0) + (look.wing ? 1 : 0) + (look.pipes ? 1 : 0);
+    $('#garage-sum').textContent = mods ? `${body.name} +${mods}` : body.name;
     mark('#track-list .track-btn', s.track);
     mark('#seg-diff button', s.difficulty);
     $('#vol-music').value = s.musicVol;
@@ -279,6 +318,11 @@ export class UI {
         this.tags.delete(id);
       }
     }
+  }
+
+  showGarage(on) {
+    $('#garage').classList.toggle('hidden', !on);
+    document.body.classList.toggle('garage-open', on);
   }
 
   setBest(text) {

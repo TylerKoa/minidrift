@@ -9,6 +9,7 @@ import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
 import { Online, lastRoom } from './online.js';
 import { seatChange, resumeRace } from './seats.js';
+import { cleanLook, randomLook, DEFAULT_LOOK } from './carmodels.js';
 import { cleanCode } from './net.js';
 import { PropLibrary } from './props.js';
 import { Car, BOOST_COLORS } from './car.js';
@@ -34,6 +35,7 @@ const RACE_BEST_KEY = 'minidrift.raceBest';
 const DEFAULTS = {
   paint: 'chicane', vibe: 'golden', weather: 'auto', autoCycle: false, camera: 'chase', tilt: 1, musicVol: 0.6, sfxVol: 0.8, music: true,
   mode: 'endless', track: 'woods', difficulty: 'normal', name: '',
+  look: { ...DEFAULT_LOOK },
 };
 function loadSettings() {
   try {
@@ -83,6 +85,7 @@ function saveBest(v) {
 
 const settings = loadSettings();
 if (!settings.name) settings.name = `racer${Math.floor(100 + Math.random() * 900)}`;
+settings.look = cleanLook(settings.look);
 
 // ---- renderer / scene ---------------------------------------------------------------------
 
@@ -155,6 +158,8 @@ let mode = 'endless'; // what's running right now (settings.mode is what the tit
 let onlineRace = false; // the current race is an online one
 let onlineMenu = false; // pause menu open during an online race (the race keeps going)
 let pendingGo = false; // the host said go before this machine finished building the track
+let garageOpen = false;
+const garage = { angle: 2.4, pitch: 0, drag: false, idle: 0, px: 0, py: 0 };
 let state = 'loading'; // loading | title | play | pause | rebuilding
 let cruise = false;
 let hudOn = true;
@@ -194,6 +199,19 @@ const ui = new UI({
     settings.track = next;
     saveSettings();
     startRace(settings.track);
+  },
+  onGarage: (on) => openGarage(on),
+  onLook: (patch) => {
+    const before = settings.look;
+    settings.look = cleanLook({ ...settings.look, ...patch });
+    audio.start();
+    audio.click();
+    saveSettings();
+    applyLook();
+    ui.sync(settings);
+    // show off new pipes with a little burst of flame
+    if (settings.look.pipes !== before.pipes) car.fireBoost(2, 0.9);
+    if (online.active && !onlineRace) online.setProfile(profile());
   },
   onCreateRoom: () => createRoom(),
   onJoinRoom: (code) => joinRoom(code),
@@ -375,7 +393,7 @@ const online = new Online({
 online.botPool = RIVALS;
 
 function profile() {
-  return { name: settings.name, paint: paintColor() };
+  return { name: settings.name, paint: paintColor(), look: cleanLook(settings.look) };
 }
 
 function inviteLink() {
@@ -476,6 +494,7 @@ function applySeat(seat, kind, s, p, was) {
       c.surfaceGrip = car.surfaceGrip;
       return c;
     },
+    setLook: (c, look) => setCarLook(c, look),
     note: (text) => {
       if (state === 'play') ui.note(text);
     },
@@ -554,6 +573,49 @@ function paintColor() {
 function applyPaint() {
   if (car) car.setPaint(paintColor());
 }
+// put the player's garage build on their car
+function applyLook() {
+  if (!car || !carTemplate) return;
+  car.setLook(carTemplate, settings.look);
+  car.setPaint(paintColor());
+}
+
+function openGarage(on) {
+  if (on && state !== 'title') return;
+  if (on === garageOpen) return;
+  garageOpen = on;
+  audio.start();
+  audio.click();
+  ui.show('title', !on && state === 'title');
+  ui.showGarage(on);
+  garage.idle = 0;
+  if (on) garage.angle = 2.4;
+}
+
+// drag on the scene to spin the car around in the garage
+{
+  const el = document.getElementById('game');
+  el.addEventListener('pointerdown', (e) => {
+    if (!garageOpen) return;
+    garage.drag = true;
+    garage.px = e.clientX;
+    garage.py = e.clientY;
+    try {
+      el.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!garage.drag) return;
+    garage.angle -= (e.clientX - garage.px) * 0.009;
+    garage.pitch = clamp(garage.pitch + (e.clientY - garage.py) * 0.004, -0.35, 0.9);
+    garage.px = e.clientX;
+    garage.py = e.clientY;
+    garage.idle = 0;
+  });
+  for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) el.addEventListener(ev, () => (garage.drag = false));
+}
 
 // ---- loading ------------------------------------------------------------------------------
 
@@ -626,6 +688,7 @@ async function boot() {
   car = new Car(carRoot);
   scene.add(car.root);
   applyPaint();
+  if (JSON.stringify(settings.look) !== JSON.stringify(DEFAULT_LOOK)) applyLook();
 
   sky.setTime(skyT);
   const seed = (Math.random() * 1e9) >>> 0;
@@ -814,6 +877,13 @@ function shuffle(arr) {
   return a;
 }
 
+// give a (rival / remote) car a build, skipping the rebuild if it already has it
+function setCarLook(c, look) {
+  const l = cleanLook(look);
+  if (!carTemplate || JSON.stringify(c.look) === JSON.stringify(l)) return;
+  c.setLook(carTemplate, l);
+}
+
 function getBotCar(k) {
   while (botCars.length <= k) {
     const c = new Car(carTemplate ? carTemplate.clone(true) : null, { lights: false });
@@ -845,6 +915,7 @@ async function startRace(trackKey, cfg = null, joining = false) {
   const diff = DIFFICULTIES.find((d) => d.key === (cfg ? cfg.difficulty : settings.difficulty)) || DIFFICULTIES[1];
   pendingGo = false;
   onlineMenu = false;
+  if (garageOpen) openGarage(false);
   const sameTrack = world && world.isRace && world.def.key === def.key;
   state = 'rebuilding';
   ui.show('title', false);
@@ -875,6 +946,7 @@ async function startRace(trackKey, cfg = null, joining = false) {
         racers.push({ car, id: r.id, name: r.name, paint: r.paint, isPlayer: true, human: true });
       } else {
         const c = getBotCar(k++);
+        setCarLook(c, r.look);
         c.setPaint(r.paint);
         c.root.visible = !r.gone;
         scene.add(c.root);
@@ -902,6 +974,7 @@ async function startRace(trackKey, cfg = null, joining = false) {
     const racers = [{ car, name: 'you', paint: paintColor(), isPlayer: true }];
     rivals.forEach((r, k) => {
       const c = getBotCar(k);
+      setCarLook(c, randomLook());
       c.setPaint(r.paint);
       c.root.visible = true;
       scene.add(c.root);
@@ -1108,6 +1181,7 @@ const _desired = new THREE.Vector3();
 const _lookT = new THREE.Vector3();
 const _proj = new THREE.Vector3();
 const _cq = {};
+const view = { x: 0, y: 0, w: 0, h: 0 };
 
 function placeCamera(dt, snap = false) {
   const titleMode = state === 'title' || state === 'loading';
@@ -1121,7 +1195,18 @@ function placeCamera(dt, snap = false) {
   let fovT;
   let band;
   let tilt;
-  if (titleMode) {
+  if (titleMode && garageOpen) {
+    // garage: a slow turntable you can grab and spin
+    garage.idle += dt;
+    if (!garage.drag && garage.idle > 2.5) garage.angle += dt * 0.3;
+    const a = car.yaw + garage.angle;
+    const r = 4.7 + car.camLift;
+    _desired.set(car.x + Math.sin(a) * r, car.y + 1.15 + car.camLift * 0.5 + garage.pitch * 2.2, car.z + Math.cos(a) * r);
+    _lookT.set(car.x, car.y + 0.5 + car.camLift * 0.6, car.z);
+    fovT = 40;
+    band = 0.16;
+    tilt = [0, 1.0, 1.8][settings.tilt] ?? 1.0;
+  } else if (titleMode) {
     // title: swing around the front so you can see the car's face
     cam.orbit += dt * 0.11;
     const a = cam.yaw + 0.62 + Math.sin(cam.orbit) * 0.5;
@@ -1134,8 +1219,9 @@ function placeCamera(dt, snap = false) {
   } else {
     const s = Math.sin(cam.yaw);
     const co = Math.cos(cam.yaw);
-    _desired.set(car.x - s * c.dist, car.y + c.height, car.z - co * c.dist);
-    _lookT.set(car.x + s * c.ahead, car.y + c.lookY, car.z + co * c.ahead);
+    const lift = settings.camera === 'far' ? 0 : car.camLift;
+    _desired.set(car.x - s * (c.dist + lift * 0.8), car.y + c.height + lift, car.z - co * (c.dist + lift * 0.8));
+    _lookT.set(car.x + s * c.ahead, car.y + c.lookY + lift * 0.45, car.z + co * c.ahead);
     fovT = c.fov + (settings.camera === 'far' ? speed * 0.06 : speed * 0.32);
     if (car.boost > 0) fovT += settings.camera === 'far' ? 2 : 5;
     band = c.band;
@@ -1151,7 +1237,7 @@ function placeCamera(dt, snap = false) {
     // orbit is smoothed relative to the car, so the camera never lags behind it
     _off.set(_desired.x - car.x, _desired.y - car.y, _desired.z - car.z);
     if (snap) cam.off.copy(_off);
-    else cam.off.lerp(_off, 1 - Math.exp(-2.5 * dt));
+    else cam.off.lerp(_off, 1 - Math.exp(-(garageOpen ? 9 : 2.5) * dt));
     cam.pos.set(car.x + cam.off.x, Math.max(car.y + cam.off.y, g + 0.45), car.z + cam.off.z);
     cam.look.copy(_lookT);
     cam.fov = fovT;
@@ -1168,6 +1254,17 @@ function placeCamera(dt, snap = false) {
     cam.look.y = damp(cam.look.y, _lookT.y, rate * 1.6, dt);
     cam.look.z = damp(cam.look.z, _lookT.z, rate * 1.6, dt);
     cam.fov = damp(cam.fov, fovT, 3, dt);
+  }
+  // garage: slide the view over so the car sits clear of the panel
+  const vx = garageOpen && innerWidth > 720 ? Math.round(Math.min(200, innerWidth * 0.15)) : 0;
+  const vy = garageOpen && innerWidth <= 720 ? Math.round(innerHeight * 0.2) : 0;
+  if (vx !== view.x || vy !== view.y || innerWidth !== view.w || innerHeight !== view.h) {
+    view.x = vx;
+    view.y = vy;
+    view.w = innerWidth;
+    view.h = innerHeight;
+    if (vx || vy) camera.setViewOffset(innerWidth, innerHeight, -vx, vy, innerWidth, innerHeight);
+    else camera.clearViewOffset();
   }
   camera.position.copy(cam.pos);
   if (shake > 0.001) {
@@ -1258,13 +1355,13 @@ function updateCarEffects(c, k, dt, near) {
     const s = Math.sin(c.yaw), co = Math.cos(c.yaw);
     while (a.ember >= 1) {
       a.ember -= 1;
-      const ox = (Math.random() < 0.5 ? -0.26 : 0.26);
-      _ex.set(c.x + co * ox - s * 0.95, c.y + 0.28, c.z - s * ox - co * 0.95);
+      const tip = c.pipes[Math.random() < 0.5 ? 0 : c.pipes.length - 1];
+      _ex.set(c.x + co * tip.x + s * (tip.z - 0.05), c.y + tip.y + 0.02, c.z - s * tip.x + co * (tip.z - 0.05));
       _spk.set(Math.random() < 0.4 ? bc.core : bc.flame);
       sparks.spawn(
         _ex.x, _ex.y, _ex.z,
         c.vx * 0.6 - s * (3 + Math.random() * 3) + (Math.random() - 0.5), 0.6 + Math.random() * 1.2, c.vz * 0.6 - co * (3 + Math.random() * 3) + (Math.random() - 0.5),
-        0.07 + Math.random() * 0.07, 0.18 + Math.random() * 0.18, _spk, -2,
+        (0.07 + Math.random() * 0.07) * c.flameSize, 0.18 + Math.random() * 0.18, _spk, -2,
       );
     }
   } else a.ember = 0;
@@ -1332,7 +1429,9 @@ const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 
 function handleActions() {
   if (input.take('blur') && state === 'play' && !onlineRace) setPause(true);
-  if (state === 'title') {
+  if (state === 'title' && garageOpen) {
+    if (input.take('pause') || input.take('start') || input.take('padA')) openGarage(false);
+  } else if (state === 'title') {
     if (input.take('start') || input.take('padA')) startPlay();
   } else if (state === 'play') {
     if (input.take('pause')) setPause(!onlineMenu);
@@ -1391,7 +1490,8 @@ const debug = {
 function driveInput() {
   const raw = input.poll();
   if (debug.driver && state === 'play') return debug.driver(car, world.road);
-  if (state === 'title') return autopilot(14);
+  // title: cruise along. in the garage: pull over (unless mid-ramp) so you can look the car over
+  if (state === 'title') return autopilot(garageOpen && car.rampT <= 0 && !car.airborne ? 0 : 14);
   if (state !== 'play' || onlineMenu) return IDLE;
   // online and tabbed away: autopilot holds the wheel so the car isn't a parked obstacle
   if (onlineRace && race && document.hidden && race.started) {
@@ -1682,4 +1782,6 @@ window.minidrift = {
   get mode() {
     return mode;
   },
+  openGarage,
+  garage,
 };

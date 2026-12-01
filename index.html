@@ -87,6 +87,10 @@
         </div>
         <button id="btn-start" class="btn big">start driving</button>
         <div class="opt">
+          <span class="lbl">car</span>
+          <button id="btn-garage" class="btn ghost garage-btn"><span id="garage-sum">Pocket Coupe</span><small>garage</small></button>
+        </div>
+        <div class="opt">
           <span class="lbl">paint</span>
           <div class="swatches" data-swatches></div>
         </div>
@@ -108,6 +112,33 @@
         </div>
       </div>
       <div class="title-foot" id="title-foot">gamepad works too. new road every time.</div>
+    </div>
+
+    <div id="garage" class="screen hidden">
+      <div class="garage-card">
+        <div class="pause-head">
+          <h2>garage</h2>
+          <button id="btn-garage-done" class="btn">done</button>
+        </div>
+        <div class="cars" id="car-list"></div>
+        <div class="opt">
+          <span class="lbl">paint</span>
+          <div class="swatches" data-swatches></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">body kit</span>
+          <div class="seg" id="seg-kit"></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">spoiler</span>
+          <div class="seg" id="seg-wing"></div>
+        </div>
+        <div class="opt">
+          <span class="lbl">exhaust</span>
+          <div class="seg" id="seg-pipes"></div>
+        </div>
+        <div class="garage-foot">drag to spin the car. mods are for looks; each car drives a little differently.</div>
+      </div>
     </div>
 
     <div id="hud" class="hidden">

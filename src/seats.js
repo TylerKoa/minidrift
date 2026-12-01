@@ -4,7 +4,7 @@
 const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false };
 const STEP = 1 / 120;
 
-// ctx: { race, world, host (bool), newCar() -> Car (already in the scene), note(text) }
+// ctx: { race, world, host (bool), newCar() -> Car (already in the scene), setLook(car, look), note(text) }
 // On the host this does the handover and returns where the car is (for its new driver);
 // on guests it just updates who's who.
 export function seatChange(ctx, seat, kind, s, p, was) {
@@ -34,6 +34,8 @@ export function seatChange(ctx, seat, kind, s, p, was) {
   }
   r.name = seat.name;
   r.paint = seat.paint;
+  // a new driver brings their own car (a bot keeping a seat warm keeps driving theirs)
+  if (kind !== 'away' && kind !== 'gone' && ctx.setLook) ctx.setLook(r.car, seat.look);
   r.car.setPaint(seat.paint);
   if (kind === 'gone') {
     race.drop(seat.id);

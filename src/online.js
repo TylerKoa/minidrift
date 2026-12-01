@@ -10,6 +10,7 @@
 // player's seat warm, and a returning player gets their seat back.
 
 import { Room, PROTOCOL, MAX_PLAYERS, cleanCode } from './net.js';
+import { cleanLook, randomLook } from './carmodels.js';
 
 const SEND_HZ = 20;
 const DELAY = 110; // ms of interpolation buffer
@@ -54,7 +55,7 @@ export function lastRoom() {
   return code.length === 5 ? { code, role: store.get('role') === 'host' ? 'host' : 'client' } : null;
 }
 
-const pubSeat = (s) => ({ id: s.id, name: s.name, paint: s.paint, bot: !!s.bot, pid: s.pid || null, away: !!s.away, gone: !!s.gone });
+const pubSeat = (s) => ({ id: s.id, name: s.name, paint: s.paint, look: s.look, bot: !!s.bot, pid: s.pid || null, away: !!s.away, gone: !!s.gone });
 
 export class Online {
   // hooks (all from main.js):
@@ -65,8 +66,8 @@ export class Online {
     this.room = null;
     this.roomCode = null;
     this.pid = null; // my player id in this room ('h' for the host)
-    this.profile = { name: 'player', paint: '#F2B33D' };
-    this.players = []; // [{ id, name, paint, host, waiting, away }]
+    this.profile = { name: 'player', paint: '#F2B33D', look: cleanLook(null) };
+    this.players = []; // [{ id, name, paint, look, host, waiting, away }]
     this.settings = { track: 'woods', difficulty: 'normal', bots: true };
     this.inRace = false;
     this.cfg = null;
@@ -128,7 +129,7 @@ export class Online {
     }
     this.roomCode = code;
     this.pid = 'h';
-    this.players = [{ id: 'h', name: this.profile.name, paint: this.profile.paint, host: true }];
+    this.players = [{ id: 'h', name: this.profile.name, paint: this.profile.paint, look: cleanLook(this.profile.look), host: true }];
     this.inRace = false;
     store.set('room', code);
     store.set('role', 'host');
@@ -153,7 +154,7 @@ export class Online {
   }
 
   _hello() {
-    this.room.toHost({ t: 'hello', v: PROTOCOL, name: this.profile.name, paint: this.profile.paint, token: this.token || myToken() });
+    this.room.toHost({ t: 'hello', v: PROTOCOL, name: this.profile.name, paint: this.profile.paint, look: this.profile.look, token: this.token || myToken() });
   }
 
   _newRoom() {
@@ -182,7 +183,7 @@ export class Online {
     if (!this.active) return;
     if (this.isHost) {
       const me = this.players.find((p) => p.id === 'h');
-      if (me) Object.assign(me, this.profile);
+      if (me) Object.assign(me, { name: this.profile.name, paint: this.profile.paint, look: cleanLook(this.profile.look) });
       this._lobbyChanged();
     } else this._hello();
   }
@@ -321,6 +322,7 @@ export class Online {
     }
     let name = String(m.name || 'player').slice(0, 14).trim() || 'player';
     const paint = /^#[0-9a-fA-F]{6}$/.test(m.paint) ? m.paint : '#F2B33D';
+    const look = cleanLook(m.look);
     const token = typeof m.token === 'string' ? m.token.slice(0, 64) : null;
     let pid = this.pids.get(from);
     const update = !!pid; // same connection: just a new name or paint
@@ -345,7 +347,7 @@ export class Online {
           return;
         }
         pid = `c${++this.pidSeq}`;
-        this.players.push({ id: pid, name, paint, host: false, waiting: false });
+        this.players.push({ id: pid, name, paint, look, host: false, waiting: false });
         this.hooks.note(`${name} joined`);
       }
       this.pids.set(from, pid);
@@ -359,6 +361,7 @@ export class Online {
     const p = this.players.find((x) => x.id === pid);
     p.name = name;
     p.paint = paint;
+    p.look = look;
     if (this.cfg && !update) this._joinRace(pid);
     this._lobbyChanged();
   }
@@ -385,7 +388,7 @@ export class Online {
         seat = cfg.racers.find((s) => s.id === id);
         kind = 'takeover';
       } else if (cfg.racers.filter((s) => !s.gone).length < MAX_PLAYERS) {
-        seat = { id: `s${cfg.seatSeq++}`, name: p.name, paint: p.paint, bot: true, pid: null };
+        seat = { id: `s${cfg.seatSeq++}`, name: p.name, paint: p.paint, look: p.look, bot: true, pid: null };
         cfg.racers.push(seat);
         kind = 'new';
       } else {
@@ -398,7 +401,7 @@ export class Online {
     p.waiting = false;
     this.loaded.delete(pid);
     // their copy of the grid already shows the seat as theirs
-    const racers = cfg.racers.map((s) => (s === seat ? { ...pubSeat(s), name: p.name, paint: p.paint, bot: false, away: false } : pubSeat(s)));
+    const racers = cfg.racers.map((s) => (s === seat ? { ...pubSeat(s), name: p.name, paint: p.paint, look: p.look, bot: false, away: false } : pubSeat(s)));
     this._to(pid, { t: 'start', joining: true, cfg: { raceId: cfg.raceId, track: cfg.track, difficulty: cfg.difficulty, racers } });
   }
 
@@ -415,6 +418,7 @@ export class Online {
       seat.pending = null;
       seat.name = p.name;
       seat.paint = p.paint;
+      seat.look = p.look;
       seat.bot = false;
       seat.away = false;
       const res = this.hooks.seat(pubSeat(seat), kind, null, null, was);
@@ -546,11 +550,11 @@ export class Online {
     if (trackKey) this.settings.track = trackKey;
     this._purgeAway();
     for (const p of this.players) p.waiting = false;
-    const racers = this.players.map((p) => ({ name: p.name, paint: p.paint, bot: false, pid: p.id }));
+    const racers = this.players.map((p) => ({ name: p.name, paint: p.paint, look: p.look, bot: false, pid: p.id }));
     if (this.settings.bots) {
       const taken = new Set(racers.map((h) => h.paint.toLowerCase()));
       const pool = this.botPool.filter((b) => !taken.has(b.paint.toLowerCase()));
-      for (let k = 0; racers.length < MAX_PLAYERS && k < pool.length; k++) racers.push({ name: pool[k].name, paint: pool[k].paint, bot: true, pid: null });
+      for (let k = 0; racers.length < MAX_PLAYERS && k < pool.length; k++) racers.push({ name: pool[k].name, paint: pool[k].paint, look: randomLook(), bot: true, pid: null });
     }
     // shuffle the grid
     for (let i = racers.length - 1; i > 0; i--) {

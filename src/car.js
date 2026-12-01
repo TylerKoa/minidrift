@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { ROAD } from './config.js';
 import { clamp, approach, damp, wrapAngle } from './noise.js';
+import { buildCarModel, DEFAULT_LOOK } from './carmodels.js';
 
 export const CAR = {
   wheelBase: 1.08,
@@ -69,16 +70,16 @@ export class Car {
     this.tilt.add(this.lean);
     this.wheels = [];
     this.mats = { paint: [], head: [], tail: [] };
+    this.look = { ...DEFAULT_LOOK };
+    this.spec = { top: 1, accel: 1, offroad: 1 }; // the body's character (see carmodels.js)
+    this.pipes = [{ x: 0.26, y: 0.27, z: -0.92 }, { x: -0.26, y: 0.27, z: -0.92 }]; // exhaust tips
+    this.flameSize = 1;
+    this.camLift = 0;
+    this.paintHex = null;
 
     if (gltfRoot) this._setupModel(gltfRoot);
     else this._fallbackModel();
-
-    this.root.traverse((o) => {
-      if (o.isMesh) {
-        o.castShadow = true;
-        o.receiveShadow = true;
-      }
-    });
+    this._shadows();
 
     // headlights (intensity 0 by day; never removed so shaders don't recompile)
     this.headlight = null;
@@ -184,6 +185,46 @@ export class Car {
     this.events.push({ type: 'boost', kind, seconds: t });
   }
 
+  _shadows() {
+    this.root.traverse((o) => {
+      if (o.isMesh && o.material !== this.flameMat && o.material !== this.flameCoreMat) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+  }
+
+  // Swap this car's body and mods (look: { body, kit, wing, pipes }). template: the loaded car.glb.
+  setLook(template, look) {
+    if (!template) return;
+    const built = buildCarModel(template, look);
+    // out with the old
+    for (const w of this.wheels) w.pivot.removeFromParent();
+    this.wheels = [];
+    for (const child of [...this.lean.children]) {
+      if (this.flames.includes(child)) continue;
+      child.traverse((o) => {
+        if (o.isMesh && o.parent && o.parent.userData.own) o.geometry.dispose();
+      });
+      child.removeFromParent();
+    }
+    for (const m of [...this.mats.paint, ...this.mats.head, ...this.mats.tail, ...(this._claimed || [])]) m.dispose();
+    this.mats = { paint: [], head: [], tail: [] };
+    // in with the new
+    this._setupModel(built.root);
+    this._shadows();
+    this.look = built.look;
+    this.spec = built.stats;
+    this.pipes = built.pipes;
+    this.flameSize = built.flame;
+    this.camLift = built.camLift;
+    this.flames.forEach((f, i) => {
+      const p = this.pipes[i % this.pipes.length];
+      f.position.set(p.x, p.y, p.z - 0.01);
+    });
+    if (this.paintHex) this.setPaint(this.paintHex);
+  }
+
   _setupModel(src) {
     const carNode = src.getObjectByName('Car') || src;
     carNode.updateMatrixWorld(true);
@@ -193,6 +234,7 @@ export class Car {
 
     // clone materials so recoloring never touches the cached GLTF
     const matCache = new Map();
+    this._claimed = [];
     const claim = (m) => {
       if (!matCache.has(m)) {
         const c = m.clone();
@@ -214,6 +256,7 @@ export class Car {
           c.metalness = 0.3;
         }
         matCache.set(m, c);
+        this._claimed.push(c);
       }
       return matCache.get(m);
     };
@@ -299,6 +342,7 @@ export class Car {
   }
 
   setPaint(hex) {
+    this.paintHex = hex;
     for (const m of this.mats.paint) m.color.set(hex);
   }
 
@@ -354,9 +398,10 @@ export class Car {
     const driftAngle = speed > 1 ? -Math.atan2(vL, Math.max(0.5, Math.abs(vF))) : 0;
     this.driftAngle = driftAngle;
 
-    const baseTop = CAR.topSpeed * this.perf.top;
-    let topSpeed = this.offroad ? Math.min(baseTop, CAR.offTop) : baseTop;
-    if (this.mud > 0) topSpeed *= 1 - 0.42 * this.mud;
+    const sp = this.spec;
+    const baseTop = CAR.topSpeed * this.perf.top * sp.top;
+    let topSpeed = this.offroad ? Math.min(baseTop, CAR.offTop * sp.offroad) : baseTop;
+    if (this.mud > 0) topSpeed *= 1 - (0.42 * this.mud) / sp.offroad;
     if (boosting) topSpeed += CAR.boostTop * (this.offroad || this.mud > 0 ? 1.6 : 1); // boosts help through grass and mud
     const steerAngle = (this.steer * CAR.steerMax) / (1 + speed * 0.05);
     let wGrip = (vF * Math.tan(steerAngle)) / CAR.wheelBase;
@@ -431,7 +476,7 @@ export class Car {
     let aF = 0;
     if (thr > 0 && vF < topSpeed) {
       const r = Math.max(0, vF) / topSpeed;
-      aF += CAR.accel * this.perf.accel * thr * (1 - r * r * 0.82) * (this.drifting ? 1.08 : 1);
+      aF += CAR.accel * this.perf.accel * sp.accel * thr * (1 - r * r * 0.82) * (this.drifting ? 1.08 : 1);
     }
     if (boosting) {
       this.boost = Math.max(0, this.boost - dt);
@@ -442,7 +487,7 @@ export class Car {
       else if (vF > -CAR.reverseTop) aF -= 9 * brk;
     }
     if (inp.handbrake) aF -= Math.sign(vF) * (this.drifting ? 2.6 : 9);
-    aF -= Math.sign(vF) * (0.35 + 0.0016 * vF * vF + (this.offroad && !boosting ? 1.6 : 0) + this.mud * 4);
+    aF -= Math.sign(vF) * (0.35 + 0.0016 * vF * vF + ((this.offroad && !boosting ? 1.6 : 0) + this.mud * 4) / sp.offroad);
     if (vF > topSpeed) aF -= (vF - topSpeed) * (boosting ? 1.5 : 1.1);
     if (!this.airborne) aF -= 9.8 * this.slopeF * 0.75;
     const vFn = vF + aF * dt;
@@ -694,8 +739,8 @@ export class Car {
       f.visible = on;
       if (!on) continue;
       const flick = 0.8 + Math.random() * 0.4;
-      const w = 0.8 + this.flameLen * 0.9;
-      f.scale.set(w, w, this.flameLen * flick * 1.15);
+      const w = (0.8 + this.flameLen * 0.9) * this.flameSize;
+      f.scale.set(w, w, this.flameLen * flick * 1.15 * (0.6 + 0.4 * this.flameSize));
     }
   }
 
