@@ -155,6 +155,7 @@ let carTemplate = null; // untouched copy of the car model, cloned for rivals
 const botCars = [];
 let race = null;
 let raceCars = [];
+let raceCoins = 0;
 let resultsAt = 0;
 let resultsShown = false;
 let resultsRefresh = 0;
@@ -968,6 +969,8 @@ async function startRace(trackKey, cfg = null, joining = false) {
     sparks.clear();
   }
 
+  raceCoins = 0;
+  world.resetCoins();
   onlineRace = !!cfg;
   ui.setOnlineRace(onlineRace, online.isHost);
   if (cfg) {
@@ -1576,6 +1579,7 @@ function stepRace(dt) {
   const cars = R.map((r) => r.car);
   const fixed = R.map((r) => r.puppet || !!r.gone);
   const me = R.indexOf(race.player);
+  const coinsBefore = raceCoins;
   acc += dt;
   let n = 0;
   while (acc >= STEP && n < 12) {
@@ -1585,6 +1589,7 @@ function stepRace(dt) {
       const hit = world.collideCar(cars[k]);
       if (R[k].isPlayer) impact = Math.max(impact, hit);
       world.checkPads(cars[k]);
+      if (R[k].isPlayer) raceCoins += world.checkCoins(cars[k]);
     }
     world.collideCars(cars, carHits, fixed);
     impact = Math.max(impact, carHits[me] * 0.6);
@@ -1592,6 +1597,7 @@ function stepRace(dt) {
     n++;
   }
   if (n >= 12) acc = 0;
+  if (raceCoins > coinsBefore) audio.tok();
   race.update(dt);
   world.update(dt, car.x, car.z, car.q.index ?? 0, 2);
   return impact;
@@ -1668,6 +1674,8 @@ function loop(now) {
       bestLap: p.bestLap,
       place: p.place,
       count: race.racers.length,
+      coins: raceCoins,
+      coinTotal: world.coins.length,
       standings: race.standings(),
     });
     ui.turbo(car.drifting ? car.chargeLevel : 0, car.boost > 0);

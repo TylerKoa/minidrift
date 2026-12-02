@@ -296,6 +296,8 @@ export class RaceWorld {
     this.ramps = (def.ramps || []).map((r) => ({ ...r, i0: tr.wrap(r.at / tr.step) }));
     this.pads = (def.pads || []).map((p) => ({ ...p, i0: tr.wrap(p.at / tr.step), len: 5, hw: 1.7 }));
     this.mud = (def.mud || []).map((m) => ({ ...m, i0: tr.wrap(m.at / tr.step) }));
+    this.coins = this._makeCoins();
+    this.coinMesh = null;
 
     this.terrain = new RaceTerrain(this);
 
@@ -337,13 +339,82 @@ uniform float uSnow;`)
     });
     this.glowMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.6, emissive: '#FFD98A', emissiveIntensity: 0 });
     this.tireMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.9 });
+    this.coinMat = new THREE.MeshStandardMaterial({
+      color: '#FFC83D', emissive: '#8A5A00', emissiveIntensity: 0.28,
+      metalness: 0.65, roughness: 0.24, flatShading: true,
+    });
     this.lightMats = [];
-    this.materials = [this.mat, this.roadMat, this.lineMat, this.mudMat, this.padMat, this.glowMat, this.tireMat];
+    this.materials = [this.mat, this.roadMat, this.lineMat, this.mudMat, this.padMat, this.glowMat, this.tireMat, this.coinMat];
 
     this.traffic = [];
     this.flags = [];
     this._tq = {};
     this._m = new THREE.Matrix4();
+    this._coinPos = new THREE.Vector3();
+    this._coinQuat = new THREE.Quaternion();
+    this._coinEuler = new THREE.Euler();
+    this._coinScale = new THREE.Vector3();
+  }
+
+  _coinBlocked(at, lat) {
+    for (const r of this.ramps) {
+      if (at >= r.at - 2 && at <= r.at + r.len + 2 && Math.abs(lat - r.lat) < r.hw + 1.1) return true;
+    }
+    for (const p of this.pads) {
+      if (at >= p.at - 2 && at <= p.at + p.len + 2 && Math.abs(lat - p.lat) < p.hw + 0.8) return true;
+    }
+    for (const m of this.mud) {
+      const e = ((at - m.at) / m.ra) ** 2 + ((lat - m.lat) / m.rl) ** 2;
+      if (e < 1.15) return true;
+    }
+    return false;
+  }
+
+  _makeCoins() {
+    const tr = this.track;
+    const coins = [];
+    const maxLat = Math.max(0, this.hw - 1.35);
+    const straightLats = [-2.2, 0, 2.2, 0];
+    let group = 0;
+    for (let center = 86; center < tr.length - 58; center += 118, group++) {
+      const i0 = Math.round(center / tr.step);
+      let signed = 0;
+      let bend = 0;
+      let samples = 0;
+      for (let o = -9; o <= 9; o++) {
+        const k = tr.k[tr._i(i0 + o)];
+        signed += k;
+        bend += Math.abs(k);
+        samples++;
+      }
+      signed /= samples;
+      bend /= samples;
+      const onCurve = bend > 1 / 105;
+      const count = onCurve ? 6 : 5;
+      const spacing = onCurve ? 3.7 : 4.3;
+      const start = center - ((count - 1) * spacing) / 2;
+      const curveLat = clamp(Math.sign(signed || 1) * Math.min(2.15, maxLat), -maxLat, maxLat);
+      const lineLat = clamp(straightLats[group % straightLats.length], -maxLat, maxLat);
+      for (let s = 0; s < count; s++) {
+        const at = start + s * spacing;
+        const arc = count === 1 ? 0 : Math.sin((s / (count - 1)) * Math.PI) * 0.45;
+        const lat = onCurve ? clamp(curveLat + Math.sign(signed || 1) * arc, -maxLat, maxLat) : lineLat;
+        if (at < 42 || at > tr.length - 24 || this._coinBlocked(at, lat)) continue;
+        const p = tr.offsetPoint(tr.wrap(at / tr.step), lat, {});
+        coins.push({
+          i0: tr.wrap(at / tr.step),
+          at,
+          lat,
+          x: p.x,
+          y: p.y + 0.92,
+          z: p.z,
+          h: p.h,
+          phase: (coins.length % 12) * 0.37,
+          taken: false,
+        });
+      }
+    }
+    return coins;
   }
 
   // ---- building -------------------------------------------------------------------------
@@ -395,6 +466,7 @@ uniform float uSnow;`)
     progress(0.68);
     await frame();
     this._buildRampsPadsMud();
+    this._buildCoins();
     this._buildStart();
     progress(0.72);
     await frame();
@@ -608,6 +680,55 @@ uniform float uSnow;`)
       }
       this.group.add(new THREE.Mesh(ms.build(), this.mudMat));
     }
+  }
+
+  _buildCoins() {
+    if (!this.coins.length) return;
+    const geo = new THREE.CylinderGeometry(0.55, 0.55, 0.13, 20).rotateX(Math.PI / 2);
+    this.coinMesh = new THREE.InstancedMesh(geo, this.coinMat, this.coins.length);
+    this.coinMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.coinMesh.castShadow = true;
+    this.coinMesh.frustumCulled = false;
+    this.group.add(this.coinMesh);
+    this._placeCoins();
+  }
+
+  _placeCoins() {
+    if (!this.coinMesh) return;
+    for (let i = 0; i < this.coins.length; i++) {
+      const c = this.coins[i];
+      const bob = Math.sin(this.time * 3.4 + c.phase) * 0.08;
+      this._coinPos.set(c.x, c.y + bob, c.z);
+      this._coinEuler.set(0, c.h + this.time * 3.1 + c.phase, 0);
+      this._coinQuat.setFromEuler(this._coinEuler);
+      const s = c.taken ? 0 : 1;
+      this._coinScale.set(s, s, s);
+      this._m.compose(this._coinPos, this._coinQuat, this._coinScale);
+      this.coinMesh.setMatrixAt(i, this._m);
+    }
+    this.coinMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  resetCoins() {
+    for (const c of this.coins) c.taken = false;
+    this._placeCoins();
+  }
+
+  checkCoins(car) {
+    if (!this.coins.length || !car.q) return 0;
+    const q = car.q;
+    let got = 0;
+    for (const c of this.coins) {
+      if (c.taken) continue;
+      const da = this.track.delta(c.i0, q.index) * this.track.step;
+      if (Math.abs(da) > 2.05) continue;
+      if (Math.abs(q.lateral - c.lat) > 1.55) continue;
+      if (Math.abs(car.y - c.y) > 1.85) continue;
+      c.taken = true;
+      got++;
+    }
+    if (got) this._placeCoins();
+    return got;
   }
 
   // ---- start gantry / arch --------------------------------------------------------------
@@ -1459,6 +1580,7 @@ uniform float uSnow;`)
   update(dt) {
     this.time += dt;
     if (this.traffic.length) this._placeTraffic(dt);
+    this._placeCoins();
     // pads pulse
     const pulse = 0.75 + 0.25 * Math.sin(this.time * 8);
     this.padMat.color.setScalar(pulse);
@@ -1474,6 +1596,7 @@ uniform float uSnow;`)
     for (const t of this._textures || []) t.dispose();
     this.grid.clear();
     this.traffic.length = 0;
+    this.coinMesh = null;
   }
 }
 
