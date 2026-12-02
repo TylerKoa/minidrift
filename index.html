@@ -13,7 +13,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#ff7a59" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./style.css?v=mobile-ui-1" />
     <script type="importmap">
       {
         "imports": {
@@ -174,6 +174,8 @@
           <span class="v" id="score">0</span>
           <span class="best">best drift <b id="best">0</b></span>
         </div>
+      </div>
+      <div class="hud-bc">
         <div class="minimap"><canvas id="minimap"></canvas><span class="mm-key endless-only"><i class="t"></i>tight <i class="m"></i>bend</span></div>
       </div>
       <div id="drift" class="drift">
@@ -222,6 +224,7 @@
         <button data-t="brake">brake</button>
         <button data-t="drift" class="t-drift">drift</button>
       </div>
+      <button class="t-cruise endless-only" id="btn-cruise" data-t="cruise">cruise</button>
       <button class="t-menu" data-t="menu">menu</button>
     </div>
 
@@ -337,6 +340,6 @@
 
     <div id="error" class="screen hidden"><div class="load-card"><b>Something went wrong.</b><pre id="error-text"></pre></div></div>
 
-    <script type="module" src="./src/main.js?v=screws-1"></script>
+    <script type="module" src="./src/main.js?v=mobile-ui-1"></script>
   </body>
 </html>

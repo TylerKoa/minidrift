@@ -42,6 +42,7 @@ export class UI {
       dist: $('#dist'),
       screws: $('#screws'),
       cruise: $('#cruise-chip'),
+      cruiseBtn: $('#btn-cruise'),
       score: $('#score'),
       best: $('#best'),
       drift: $('#drift'),
@@ -555,6 +556,7 @@ export class UI {
     }
     if (L.cruise !== d.cruise) {
       e.cruise.classList.toggle('hidden', !d.cruise);
+      if (e.cruiseBtn) e.cruiseBtn.classList.toggle('on', !!d.cruise);
       L.cruise = d.cruise;
     }
     const dr = d.drift;

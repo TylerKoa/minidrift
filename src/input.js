@@ -49,6 +49,8 @@ export class Input {
         b.classList.toggle('down', on);
         if (name === 'menu') {
           if (on) this.queue.add('pause');
+        } else if (name === 'cruise') {
+          if (on) this.queue.add('cruise');
         } else this.touch[name] = on;
       };
       b.addEventListener('pointerdown', (e) => {

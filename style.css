@@ -442,17 +442,24 @@ input[type='range']::-moz-range-thumb {
   font-weight: 700;
   line-height: 1;
 }
+.hud-bc {
+  position: absolute;
+  left: 50%;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  pointer-events: none;
+}
 .minimap {
   position: relative;
-  margin-top: 10px;
-  margin-left: auto;
-  width: 150px;
-  height: 150px;
+  width: 138px;
+  height: 138px;
   border: 2.5px solid var(--ink);
-  border-radius: 14px;
-  box-shadow: var(--shadow);
+  border-radius: 26px;
+  box-shadow: 0 10px 28px rgba(43, 42, 51, 0.22);
   overflow: hidden;
   background: var(--cream2);
+  -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 57%, rgba(0, 0, 0, 0.94) 72%, transparent 100%);
+  mask-image: radial-gradient(circle at 50% 50%, #000 57%, rgba(0, 0, 0, 0.94) 72%, transparent 100%);
 }
 .minimap canvas {
   display: block;
@@ -1715,6 +1722,24 @@ body.garage-open #game {
 .touch .t-menu.down {
   transform: translate(-50%, 2px);
 }
+.touch .t-cruise {
+  position: fixed;
+  left: 50%;
+  bottom: calc(158px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: auto;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 15px;
+  box-shadow: 0 3px 0 var(--ink);
+}
+.touch .t-cruise.on {
+  background: var(--mint);
+}
+.touch .t-cruise.down {
+  transform: translate(-50%, 2px);
+}
 body.touch-mode #game {
   touch-action: none;
 }
@@ -1728,8 +1753,8 @@ body.touch-mode .hud-br {
 
 @media (max-width: 720px) {
   .title-card {
-    left: 16px;
-    right: 16px;
+    left: calc(12px + env(safe-area-inset-left));
+    right: calc(12px + env(safe-area-inset-right));
     width: auto;
   }
   .logo .l2 {
@@ -1738,12 +1763,82 @@ body.touch-mode .hud-br {
   .hud-bl {
     display: none;
   }
+  .hud-tl {
+    left: calc(10px + env(safe-area-inset-left));
+    top: calc(10px + env(safe-area-inset-top));
+    gap: 6px;
+  }
+  .hud-tr {
+    right: calc(10px + env(safe-area-inset-right));
+    top: calc(10px + env(safe-area-inset-top));
+  }
+  .chip {
+    font-size: 15px;
+    padding: 5px 9px;
+  }
+  .chip.small {
+    font-size: 12px;
+    padding: 3px 8px;
+  }
+  .score-card {
+    min-width: 112px;
+    padding: 5px 10px 6px;
+  }
+  .score-card .v {
+    font-size: 24px;
+  }
+  .hud-bc {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+  }
   .minimap {
-    width: 108px;
-    height: 108px;
+    width: 96px;
+    height: 96px;
+    border-radius: 22px;
   }
   .mm-key {
     display: none;
+  }
+  .drift {
+    bottom: calc(206px + env(safe-area-inset-bottom));
+  }
+  body.touch-mode .hud-br {
+    right: calc(10px + env(safe-area-inset-right));
+    bottom: calc(104px + env(safe-area-inset-bottom));
+    transform: scale(0.78);
+    transform-origin: bottom right;
+  }
+  .touch button {
+    width: 64px;
+    height: 64px;
+    border-radius: 18px;
+  }
+  .touch .t-drift {
+    width: 80px;
+    height: 80px;
+    font-size: 17px;
+  }
+  .t-left,
+  .t-right {
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    gap: 9px;
+  }
+  .t-left {
+    left: calc(12px + env(safe-area-inset-left));
+  }
+  .t-right {
+    right: calc(12px + env(safe-area-inset-right));
+  }
+  .touch .t-cruise {
+    bottom: calc(198px + env(safe-area-inset-bottom));
+    height: 38px;
+    padding: 0 15px;
+    font-size: 14px;
+  }
+  .touch .t-menu {
+    top: calc(10px + env(safe-area-inset-top));
+    height: 34px;
+    padding: 0 13px;
+    font-size: 14px;
   }
 }
 
@@ -1787,5 +1882,19 @@ body.touch-mode .hud-br {
   }
   body.touch-mode .hud-br {
     bottom: 112px;
+  }
+  .hud-bc {
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  .minimap {
+    width: 92px;
+    height: 92px;
+  }
+  .drift {
+    bottom: calc(118px + env(safe-area-inset-bottom));
+  }
+  .touch .t-cruise {
+    bottom: calc(108px + env(safe-area-inset-bottom));
+    height: 36px;
   }
 }
