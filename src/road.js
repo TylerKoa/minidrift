@@ -76,7 +76,7 @@ export class Road {
     let len;
     if (kind === 'straight') {
       len = 20 + rng() * 40;
-      if (len >= 26 && this.coinRng() < 0.38) {
+      if (len >= 26 && this.coinRng() < 0.55) {
         const lats = [-1.8, 0, 1.8, 0];
         const startI = n + Math.max(4, Math.round((len / 2 - 8) / ROAD.step));
         this._addCoinLine(startI, 5, 4, lats[this.segIndex % lats.length]);
@@ -113,7 +113,7 @@ export class Road {
           for (let c = -1; c <= 1; c++) this.cones.push({ i: apex + c * 3, side: sign });
         }
       }
-      if (len >= 21 && this.coinRng() < (kind === 'corner' ? 0.5 : 0.38)) {
+      if (len >= 18) {
         const count = kind === 'corner' ? 5 : 6;
         const spacing = kind === 'corner' ? 3.2 : 3.8;
         const startI = n + Math.max(4, Math.round((len / 2 - ((count - 1) * spacing) / 2) / ROAD.step));

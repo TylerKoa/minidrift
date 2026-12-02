@@ -81,9 +81,9 @@ export class World {
 
     // shared dynamic geometries
     this.coneGeo = lib.has('Cone') ? lib.geometry('Cone') : null;
-    this.coinGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.12, 18).rotateX(Math.PI / 2);
+    this.coinGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.14, 18).rotateX(Math.PI / 2);
     this.coinMat = new THREE.MeshStandardMaterial({
-      color: '#FFC83D', emissive: '#8A5A00', emissiveIntensity: 0.3,
+      color: '#FFC83D', emissive: '#8A5A00', emissiveIntensity: 0.5,
       metalness: 0.65, roughness: 0.24, flatShading: true,
     });
     this.bladeGeo = lib.has('Windmill_Blades') ? lib.geometry('Windmill_Blades') : null;
