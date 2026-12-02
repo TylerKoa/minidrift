@@ -8,14 +8,14 @@ import { mulberry32, clamp } from './noise.js';
 export class Road {
   constructor(seed) {
     this.rng = mulberry32((seed ^ 0x9e3779b9) >>> 0);
-    this.coinRng = mulberry32((seed ^ 0x51ab3c9d) >>> 0);
+    this.screwRng = mulberry32((seed ^ 0x51ab3c9d) >>> 0);
     this.x = [];
     this.z = [];
     this.h = []; // heading (0 = +Z, positive turns toward +X, which is the driver's left)
     this.k = []; // curvature
     this.signs = []; // { i, turn }  turn +1 = left, -1 = right
     this.cones = []; // { i, side }
-    this.coins = []; // { i, lat } fractional road index + lateral offset (+ = left)
+    this.screws = []; // { i, lat } fractional road index + lateral offset (+ = left)
     this.ramps = []; // { i, lat, hw, len, h }  (the endless road stays jump-free: it's a chill drive)
     this.curX = 0;
     this.curZ = -700;
@@ -40,18 +40,18 @@ export class Road {
     this.k.push(this.curK);
   }
 
-  _addCoinLine(startI, count, spacingM, lat) {
+  _addScrewLine(startI, count, spacingM, lat) {
     const maxLat = ROAD.halfWidth - 0.9;
     const o = clamp(lat, -maxLat, maxLat);
-    for (let s = 0; s < count; s++) this.coins.push({ i: startI + (s * spacingM) / ROAD.step, lat: o });
+    for (let s = 0; s < count; s++) this.screws.push({ i: startI + (s * spacingM) / ROAD.step, lat: o });
   }
 
-  _addCoinArc(startI, count, spacingM, sign) {
+  _addScrewArc(startI, count, spacingM, sign) {
     const maxLat = ROAD.halfWidth - 0.9;
     for (let s = 0; s < count; s++) {
       const t = count === 1 ? 0 : s / (count - 1);
       const lat = clamp(sign * (1.45 + Math.sin(t * Math.PI) * 0.35), -maxLat, maxLat);
-      this.coins.push({ i: startI + (s * spacingM) / ROAD.step, lat });
+      this.screws.push({ i: startI + (s * spacingM) / ROAD.step, lat });
     }
   }
 
@@ -63,7 +63,7 @@ export class Road {
       // calm straight run-up from far behind the start
       this.segK = 0;
       this.segLeft = 620;
-      this._addCoinLine(292, 5, 4, 0);
+      this._addScrewLine(292, 3, 3.2, 0);
       return;
     }
     let kind;
@@ -76,10 +76,10 @@ export class Road {
     let len;
     if (kind === 'straight') {
       len = 20 + rng() * 40;
-      if (len >= 26 && this.coinRng() < 0.55) {
+      if (len >= 26 && this.screwRng() < 0.13) {
         const lats = [-1.8, 0, 1.8, 0];
-        const startI = n + Math.max(4, Math.round((len / 2 - 8) / ROAD.step));
-        this._addCoinLine(startI, 5, 4, lats[this.segIndex % lats.length]);
+        const startI = n + Math.max(4, Math.round((len / 2 - 3.2) / ROAD.step));
+        this._addScrewLine(startI, 3, 3.2, lats[this.segIndex % lats.length]);
       }
     } else {
       let radius, angle;
@@ -113,11 +113,11 @@ export class Road {
           for (let c = -1; c <= 1; c++) this.cones.push({ i: apex + c * 3, side: sign });
         }
       }
-      if (len >= 18) {
-        const count = kind === 'corner' ? 5 : 6;
-        const spacing = kind === 'corner' ? 3.2 : 3.8;
+      if (len >= 21 && this.screwRng() < (kind === 'corner' ? 0.3 : 0.22)) {
+        const count = 3;
+        const spacing = 3.2;
         const startI = n + Math.max(4, Math.round((len / 2 - ((count - 1) * spacing) / 2) / ROAD.step));
-        this._addCoinArc(startI, count, spacing, sign);
+        this._addScrewArc(startI, count, spacing, sign);
       }
     }
     this.lastKind = kind;

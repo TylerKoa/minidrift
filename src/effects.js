@@ -192,13 +192,14 @@ export class Puffs {
       const t = p.life / p.max;
       let s;
       if (mode === 'flutter') {
-        const drag = Math.exp(-3 * dt);
-        p.vx = p.vx * drag + Math.sin(p.life * 3 + p.seed) * 2.2 * dt;
-        p.vz = p.vz * drag + Math.cos(p.life * 2.6 + p.seed) * 2.2 * dt;
-        p.vy = p.vy * Math.exp(-2 * dt) - 1.2 * dt;
+        const drag = Math.exp(-2.4 * dt);
+        p.vx = p.vx * drag + Math.sin(p.life * 3.4 + p.seed) * 3.0 * dt;
+        p.vz = p.vz * drag + Math.cos(p.life * 2.9 + p.seed) * 3.0 * dt;
+        p.vy = p.vy * Math.exp(-1.7 * dt) + (Math.sin(p.life * 5 + p.seed) * 0.9 - 0.85) * dt;
         p.rx += p.spin * dt;
-        p.rz += p.spin * 0.7 * dt;
-        s = p.size * (t < 0.1 ? t / 0.1 : t > 0.8 ? 1 - (t - 0.8) / 0.2 : 1);
+        p.ry += p.spin * 0.62 * dt;
+        p.rz += p.spin * 0.78 * dt;
+        s = p.size * (t < 0.08 ? t / 0.08 : t > 0.82 ? 1 - (t - 0.82) / 0.18 : 1);
       } else if (mode === 'float') {
         const drag = Math.exp(-2.5 * dt);
         p.vx *= drag;
@@ -279,9 +280,14 @@ function starGeometry() {
 }
 
 function petalGeometry() {
-  const g = new THREE.OctahedronGeometry(1, 0);
-  g.scale(1, 0.14, 0.62);
-  return g.index ? g.toNonIndexed() : g;
+  const s = new THREE.Shape();
+  s.moveTo(0, -1);
+  s.bezierCurveTo(-0.72, -0.72, -0.92, 0.18, -0.58, 0.72);
+  s.bezierCurveTo(-0.38, 1.02, -0.12, 0.88, 0, 0.72);
+  s.bezierCurveTo(0.12, 0.88, 0.38, 1.02, 0.58, 0.72);
+  s.bezierCurveTo(0.92, 0.18, 0.72, -0.72, 0, -1);
+  const g = new THREE.ExtrudeGeometry(s, { depth: 0.05, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.035, bevelSegments: 1, curveSegments: 7 });
+  return centered(g, 1.65);
 }
 
 // ---- drift smoke styles ---------------------------------------------------------------------
@@ -296,7 +302,7 @@ export const SMOKES = [
 ];
 
 const FLAME = ['#FFE27A', '#FFB347', '#FF8A3D', '#FF5E3A'].map((c) => new THREE.Color(c));
-const SAKURA = ['#FFC2D6', '#FFD9E6', '#FFFFFF', '#F7A8C4'].map((c) => new THREE.Color(c));
+const SAKURA = ['#FFB7D1', '#FFD9E6', '#FFF7FA', '#F78FB8', '#FF9FC0', '#FFE3EE'].map((c) => new THREE.Color(c));
 const SPARK = ['#FFF3A8', '#FFFFFF', '#A8F0FF', '#FFD36E'].map((c) => new THREE.Color(c));
 const HEART = ['#FF6F9C', '#FF8FB1', '#FF4D7A', '#FFB3CB'].map((c) => new THREE.Color(c));
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -312,10 +318,10 @@ export class DriftSmoke {
       material: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.6, flatShading: true, emissive: '#ff4d7a', emissiveIntensity: 0.25 }),
     });
     this.stars = new Puffs(scene, 160, { mode: 'twinkle', geometry: starGeometry(), material: glowMat() });
-    this.petals = new Puffs(scene, 220, {
+    this.petals = new Puffs(scene, 300, {
       mode: 'flutter',
       geometry: petalGeometry(),
-      material: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.8, flatShading: true, side: THREE.DoubleSide, emissive: '#ffffff', emissiveIntensity: 0.2 }),
+      material: new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.65, flatShading: true, side: THREE.DoubleSide, transparent: true, opacity: 0.94, emissive: '#ff9fc0', emissiveIntensity: 0.34 }),
     });
     this.pools = [this.cloud, this.glow, this.hearts, this.stars, this.petals];
     this.time = 0;
@@ -324,7 +330,7 @@ export class DriftSmoke {
 
   // how many particles per second each style wants, relative to cloud smoke
   rate(style) {
-    return { hearts: 0.28, sparkle: 0.8, sakura: 0.9, flame: 1.1 }[style] ?? 1;
+    return { hearts: 0.28, sparkle: 0.8, sakura: 1.3, flame: 1.1 }[style] ?? 1;
   }
 
   // one particle at a rear wheel. v = car velocity, a = drift angle magnitude, night 0..1
@@ -345,9 +351,12 @@ export class DriftSmoke {
         }
         break;
       }
-      case 'sakura':
-        this.petals.spawn(x, y + 0.2, z, vx * 0.3 + (r() - 0.5) * 2, 1.2 + r() * 1.4, vz * 0.3 + (r() - 0.5) * 2, 0.09 + r() * 0.06, 1.6 + r() * 1.0, pick(SAKURA));
+      case 'sakura': {
+        const sway = (r() - 0.5) * 3.2;
+        this.petals.spawn(x + (r() - 0.5) * 0.35, y + 0.22 + r() * 0.2, z + (r() - 0.5) * 0.35, vx * 0.34 + sway, 1.35 + r() * 1.7, vz * 0.34 + (r() - 0.5) * 3.2, 0.13 + r() * 0.09 + a * 0.03, 2.2 + r() * 1.2, pick(SAKURA));
+        if (r() < 0.38) this.petals.spawn(x, y + 0.34, z, vx * 0.22 + (r() - 0.5) * 4.2, 1.8 + r() * 1.5, vz * 0.22 + (r() - 0.5) * 4.2, 0.08 + r() * 0.05, 1.7 + r() * 0.9, pick(SAKURA));
         break;
+      }
       case 'sparkle':
         this.stars.spawn(x, y + 0.15, z, vx * 0.2 + (r() - 0.5) * 2.4, 1.0 + r() * 1.6, vz * 0.2 + (r() - 0.5) * 2.4, 0.09 + r() * 0.08, 0.6 + r() * 0.5, pick(SPARK));
         break;

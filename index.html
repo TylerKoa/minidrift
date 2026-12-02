@@ -120,6 +120,7 @@
           <h2>garage</h2>
           <button id="btn-garage-done" class="btn">done</button>
         </div>
+        <div class="screw-bank">scrap screws <b data-screw-count>0</b></div>
         <div class="cars" id="car-list"></div>
         <div class="opt">
           <span class="lbl">paint</span>
@@ -145,7 +146,7 @@
           <span class="lbl">smoke</span>
           <div class="seg" data-smokes></div>
         </div>
-        <div class="garage-foot">drag to spin the car. mods are for looks; each car drives a little differently.</div>
+        <div class="garage-foot">drag to spin the car. collect scrap screws on the endless road to unlock cars, mods and effects.</div>
       </div>
     </div>
 
@@ -153,7 +154,7 @@
       <div class="hud-tl endless-only">
         <div class="chip biome" id="biome-chip">Clover Meadow</div>
         <div class="chip small" id="dist">0.0 km</div>
-        <div class="chip small" id="coins">coins 0</div>
+        <div class="chip small" id="screws">screws 0</div>
         <div class="chip small weather-chip" id="weather-chip">clear</div>
         <div class="chip small cruise hidden" id="cruise-chip">cruise on</div>
       </div>
@@ -236,6 +237,7 @@
           <button data-tab="options">options</button>
         </div>
         <div class="tab-panel" data-panel="garage">
+          <div class="screw-bank">scrap screws <b data-screw-count>0</b></div>
           <div class="opt">
             <span class="lbl">paint</span>
             <div class="swatches" data-swatches></div>
@@ -335,6 +337,6 @@
 
     <div id="error" class="screen hidden"><div class="load-card"><b>Something went wrong.</b><pre id="error-text"></pre></div></div>
 
-    <script type="module" src="./src/main.js?v=coins-visible-1"></script>
+    <script type="module" src="./src/main.js?v=screws-1"></script>
   </body>
 </html>

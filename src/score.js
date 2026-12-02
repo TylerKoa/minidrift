@@ -20,10 +20,10 @@ export class DriftScore {
     this.active = false;
     this.angle = 0;
     this.km = 0;
-    this.coins = 0;
+    this.screws = 0;
   }
 
-  // returns an array of events: {type:'bank'|'fail'|'mult'|'cone'|'coin', ...}
+  // returns an array of events: {type:'bank'|'fail'|'mult'|'cone'|'screw', ...}
   update(dt, car, opts = {}) {
     const ev = [];
     const roadDist = car.q.dist;
@@ -76,15 +76,15 @@ export class DriftScore {
       this.total += 50 * opts.cones;
       ev.push({ type: 'cone', points: 50 * opts.cones });
     }
-    if (opts.coins) {
-      this.coins += opts.coins;
+    if (opts.screws) {
+      this.screws += opts.screws;
       if (this.active) {
-        const bonus = 100 * opts.coins * this.mult;
+        const bonus = 40 * opts.screws * this.mult;
         this.chain += bonus;
-        ev.push({ type: 'coin', points: bonus });
+        ev.push({ type: 'screw', points: bonus });
       } else {
-        this.total += 25 * opts.coins;
-        ev.push({ type: 'coin', points: 25 * opts.coins });
+        this.total += 10 * opts.screws;
+        ev.push({ type: 'screw', points: 10 * opts.screws });
       }
     }
     return ev;

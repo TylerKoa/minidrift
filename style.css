@@ -235,6 +235,34 @@ b {
 .seg button.on {
   background: var(--mint);
 }
+.seg button.locked,
+.car-btn.locked {
+  opacity: 0.62;
+}
+.seg button.locked::after,
+.car-btn.locked .cn::after {
+  content: ' 🔒';
+  font-size: 0.85em;
+}
+.swatch.locked {
+  filter: grayscale(0.65);
+  opacity: 0.55;
+}
+.screw-bank {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 12px;
+  padding: 5px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: var(--cream2);
+  font-size: 14px;
+  font-weight: 700;
+}
+.screw-bank b {
+  font-size: 16px;
+}
 
 .keys {
   display: flex;

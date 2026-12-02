@@ -1,7 +1,8 @@
 // DOM side: title, HUD, pause menu, toasts and popups.
 
 import { PAINTS, VIBES } from './config.js';
-import { tierFor } from './score.js?v=coins-visible-1';
+import { tierFor } from './score.js?v=screws-1';
+import { unlockId, unlockCost, isUnlocked } from './unlocks.js';
 import { WEATHERS } from './weather.js';
 import { SMOKES } from './effects.js';
 
@@ -39,7 +40,7 @@ export class UI {
       pause: $('#pause'),
       biome: $('#biome-chip'),
       dist: $('#dist'),
-      coins: $('#coins'),
+      screws: $('#screws'),
       cruise: $('#cruise-chip'),
       score: $('#score'),
       best: $('#best'),
@@ -67,6 +68,8 @@ export class UI {
         b.title = p.name;
         b.setAttribute('aria-label', p.name);
         b.dataset.v = p.key;
+        b.dataset.name = p.name;
+        b.dataset.unlock = unlockId('paint', p.key);
         b.addEventListener('click', () => h.onPaint(p.key));
         box.appendChild(b);
       }
@@ -76,6 +79,8 @@ export class UI {
         const b = document.createElement('button');
         b.textContent = v.name;
         b.dataset.v = v.key;
+        b.dataset.name = v.name;
+        b.dataset.unlock = unlockId('vibe', v.key);
         b.addEventListener('click', () => h.onVibe(v.key));
         box.appendChild(b);
       }
@@ -85,22 +90,26 @@ export class UI {
         const b = document.createElement('button');
         b.textContent = w.name;
         b.dataset.v = w.key;
+        b.dataset.name = w.name;
+        b.dataset.unlock = unlockId('weather', w.key);
         b.addEventListener('click', () => h.onWeather(w.key));
         box.appendChild(b);
       }
     }
-    const segFill = (sel, list, fn) => {
+    const segFill = (sel, list, fn, kind) => {
       for (const box of document.querySelectorAll(sel)) {
         for (const it of list) {
           const b = document.createElement('button');
           b.textContent = it.name;
           b.dataset.v = it.key;
+          b.dataset.name = it.name;
+          if (kind) b.dataset.unlock = unlockId(kind, it.key);
           b.addEventListener('click', () => fn(it.key));
           box.appendChild(b);
         }
       }
     };
-    segFill('[data-smokes]', SMOKES, (k) => h.onSmoke(k));
+    segFill('[data-smokes]', SMOKES, (k) => h.onSmoke(k), 'smoke');
     for (const box of document.querySelectorAll('[data-glows]')) {
       for (const g of GLOWS) {
         const b = document.createElement('button');
@@ -111,6 +120,8 @@ export class UI {
         b.title = g.name;
         b.setAttribute('aria-label', g.name);
         b.dataset.v = g.key;
+        b.dataset.name = g.name;
+        b.dataset.unlock = unlockId('glow', g.key);
         b.addEventListener('click', () => h.onGlow(g.key));
         box.appendChild(b);
       }
@@ -142,6 +153,8 @@ export class UI {
       const b = document.createElement('button');
       b.className = 'car-btn';
       b.dataset.v = c.key;
+      b.dataset.unlock = unlockId('car', c.key);
+      b.dataset.blurb = c.blurb;
       b.innerHTML = `<span class="cn"></span><span class="stats">speed<span class="bar"><i></i></span>launch<span class="bar"><i></i></span>off-road<span class="bar"><i></i></span></span><span class="cb"></span>`;
       b.querySelector('.cn').textContent = c.name;
       b.querySelector('.cb').textContent = c.blurb;
@@ -157,6 +170,8 @@ export class UI {
         const b = document.createElement('button');
         b.textContent = o.name;
         b.dataset.v = o.v;
+        b.dataset.name = o.name;
+        b.dataset.unlock = unlockId('mod', `${key}:${o.v}`);
         b.addEventListener('click', () => h.onLook({ [key]: o.v }));
         $(id).appendChild(b);
       }
@@ -256,6 +271,26 @@ export class UI {
     this.el.hud.classList.toggle('hud-off', !on);
   }
 
+  _syncUnlocks(s) {
+    document.querySelectorAll('[data-screw-count]').forEach((el) => (el.textContent = String(s.screws || 0)));
+    document.querySelectorAll('[data-unlock]').forEach((b) => {
+      const id = b.dataset.unlock;
+      const locked = !isUnlocked(s, id);
+      const cost = unlockCost(id);
+      b.classList.toggle('locked', locked);
+      if (b.classList.contains('car-btn')) {
+        const cb = b.querySelector('.cb');
+        if (cb) cb.textContent = locked ? `${b.dataset.blurb} · ${cost} screws` : b.dataset.blurb;
+      } else if (b.classList.contains('swatch')) {
+        const label = locked ? `${b.dataset.name} · ${cost} screws` : b.dataset.name;
+        b.title = label;
+        b.setAttribute('aria-label', label);
+      } else if (b.dataset.name) {
+        b.textContent = locked ? `${b.dataset.name} · ${cost}` : b.dataset.name;
+      }
+    });
+  }
+
   sync(s) {
     const mark = (sel, v) => document.querySelectorAll(sel).forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
     mark('[data-swatches] .swatch', s.paint);
@@ -272,6 +307,7 @@ export class UI {
     mark('#seg-kit button', look.kit || 0);
     mark('#seg-wing button', look.wing || 0);
     mark('#seg-pipes button', look.pipes || 0);
+    this._syncUnlocks(s);
     const body = BODIES.find((b) => b.key === look.body) || BODIES[0];
     // the truck doesn't take the bolt-on mods
     for (const id of ['#seg-kit', '#seg-wing', '#seg-pipes']) $(id).querySelectorAll('button').forEach((b) => (b.disabled = !!body.fixed));
@@ -507,7 +543,7 @@ export class UI {
     set('score', e.score, fmt(d.score));
     set('best', e.best, fmt(d.best));
     set('dist', e.dist, `${d.km.toFixed(1)} km`);
-    set('coins', e.coins, `coins ${d.coins || 0}`);
+    set('screws', e.screws, `screws ${d.screws || 0}`);
     set('biome', e.biome, d.biome);
     set('weather', e.weather, d.weather);
     set('spd', e.spd, String(Math.round(d.speed)));

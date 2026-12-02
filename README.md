@@ -34,7 +34,7 @@ A tiny, chill low-poly drifting game that runs in your browser. Cruise an endles
 
 - An endless road with sweepers and tight hairpins (no jumps, it's a chill drive), and a new road every time. Drifting here is smooth: no hop, no turbo
 - Five areas that blend into each other: Clover Meadow, Sakura Hills, Maple Ridge, Frosty Pass, Lavender Coast
-- Drift chains with a multiplier, cones to knock over, and gold coins in lines and curve arcs to collect
+- Drift chains with a multiplier, cones to knock over, and scrap screws in small lines and curve arcs to collect for garage unlocks
 - Weather: clear, rain, storm, snow (it sticks, and your wheels leave tracks), fog, or auto
 - Times of day, three camera modes, tilt-shift miniature look, a generative lofi radio
 - Keyboard, gamepad and touch controls
