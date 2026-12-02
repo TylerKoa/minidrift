@@ -1336,10 +1336,6 @@ body.title-online.mp-in-lobby .mp-actions {
   flex-direction: column;
   gap: 8px;
 }
-body.title-online.mp-in-lobby.mp-host .race-opts {
-  display: block;
-  margin-top: 12px;
-}
 body.title-online .track-btn .tb,
 body.title-online .opt.minor {
   display: none;

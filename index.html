@@ -36,7 +36,7 @@
         <div class="logo small"><span class="l1">mini</span><span class="l2">drift</span></div>
         <div class="load-text">building a tiny world<span class="dots"><i>.</i><i>.</i><i>.</i></span></div>
         <div class="load-bar"><i id="load-fill"></i></div>
-        <div class="load-version" id="loading-version">v1.6.5</div>
+        <div class="load-version" id="loading-version">v1.7.0</div>
       </div>
     </div>
 
@@ -55,22 +55,17 @@
             <input id="mp-name" class="txt" maxlength="14" autocomplete="off" spellcheck="false" />
           </div>
           <div id="mp-home" class="mp-home">
-            <button id="mp-create" class="btn big">create a room</button>
-            <div class="join-row">
-              <input id="mp-code" class="txt code" placeholder="room code" maxlength="5" autocomplete="off" spellcheck="false" />
-              <button id="mp-join" class="btn">join</button>
-            </div>
+            <button id="mp-quickplay" class="btn big">quickplay</button>
           </div>
           <div id="mp-lobby" class="mp-lobby">
             <div class="room-row">
-              <span class="lbl">room</span>
-              <b id="mp-room" class="room-code">-----</b>
-              <button id="mp-copy" class="btn ghost small">copy invite link</button>
+              <span class="lbl">map</span>
+              <b id="mp-room" class="room-code">shared cruise</b>
             </div>
             <ul class="mp-players" id="mp-players"></ul>
             <div class="mp-guest" id="mp-guest"></div>
           </div>
-          <div class="mp-status" id="mp-status">race friends over the internet. one of you creates a room, the others join with its code.</div>
+          <div class="mp-status" id="mp-status">one shared endless map. hit quickplay and drive with whoever is online.</div>
         </div>
         <div class="race-opts" id="race-opts">
           <div class="tracks" id="track-list"></div>
@@ -88,8 +83,7 @@
           <div class="race-best" id="race-best"></div>
         </div>
         <div class="mp-actions" id="mp-actions">
-          <button id="mp-start" class="btn big mp-host-only">start race</button>
-          <button id="mp-leave" class="btn ghost">leave room</button>
+          <button id="mp-leave" class="btn ghost">leave online</button>
         </div>
         <button id="btn-start" class="btn big">start driving</button>
         <div class="opt">
@@ -316,7 +310,7 @@
             </div>
           <div class="opt">
               <span class="lbl">game version</span>
-              <button id="btn-update" class="btn small">update game · v1.6.5</button>
+              <button id="btn-update" class="btn small">update game · v1.7.0</button>
             </div>
         </div>
         <div class="pause-foot">
@@ -363,6 +357,6 @@
 
     <div id="error" class="screen hidden"><div class="load-card"><b>Something went wrong.</b><pre id="error-text"></pre></div></div>
 
-    <script type="module" src="./src/main.js?v=breakables-f1-1"></script>
+    <script type="module" src="./src/main.js?v=quickplay-fence-1"></script>
   </body>
 </html>

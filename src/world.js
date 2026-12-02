@@ -486,7 +486,7 @@ export class World {
     }
     terrain.biomeAt(road.x[i0], road.z[i0], bi);
     const biome = BIOMES[bi.w > 0.5 ? bi.b : bi.a];
-    if (this.lib.has('Fence') && rng() < biome.fence) {
+    if (rng() < biome.fence) {
       const side = rng() < 0.5 ? 1 : -1;
       const o = side * (hw + sh + 2.0);
       const segLen = 3.0;
@@ -495,20 +495,56 @@ export class World {
       const pb = {};
       const startF = i0 + Math.floor(rng() * 6);
       const endF = i1 - Math.floor(rng() * 6) - stepI;
+      const fs = new Shapes(1200);
+      const postC = new THREE.Color('#7A4E2A');
+      const railC = new THREE.Color('#9A6838');
+      const railC2 = new THREE.Color('#8A5A30');
+      const ptAt = (f, out) => {
+        road.pointAt(f, out);
+        const x = out.x + Math.cos(out.h) * o;
+        const z = out.z - Math.sin(out.h) * o;
+        return { x, z, y: terrain.height(x, z) };
+      };
+      const beam = (a, b, h, c) => {
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const px = (-dz / len) * 0.035;
+        const pz = (dx / len) * 0.035;
+        const ay = a.y + h;
+        const by = b.y + h;
+        const A = [a.x - px, ay - 0.045, a.z - pz];
+        const B = [a.x + px, ay - 0.045, a.z + pz];
+        const C = [b.x + px, by - 0.045, b.z + pz];
+        const D = [b.x - px, by - 0.045, b.z - pz];
+        const A2 = [a.x - px, ay + 0.045, a.z - pz];
+        const B2 = [a.x + px, ay + 0.045, a.z + pz];
+        const C2 = [b.x + px, by + 0.045, b.z + pz];
+        const D2 = [b.x - px, by + 0.045, b.z - pz];
+        const mx = (a.x + b.x) / 2;
+        const my = (ay + by) / 2;
+        const mz = (a.z + b.z) / 2;
+        fs.quadOut(A2, B2, C2, D2, mx, my - 1, mz, c);
+        fs.quadOut(A, B, B2, A2, mx, my, mz, c);
+        fs.quadOut(D, C, C2, D2, mx, my, mz, c);
+        fs.quadOut(B, C, C2, B2, mx, my, mz, c);
+        fs.quadOut(A, D, D2, A2, mx, my, mz, c);
+      };
+      let prev = ptAt(startF, pa);
       for (let f = startF; f <= endF; f += stepI) {
-        road.pointAt(f, pa);
-        road.pointAt(f + stepI, pb);
-        const ax = pa.x + Math.cos(pa.h) * o, az = pa.z - Math.sin(pa.h) * o;
-        const bx = pb.x + Math.cos(pb.h) * o, bz = pb.z - Math.sin(pb.h) * o;
-        const dx = bx - ax, dz = bz - az;
-        const len = Math.hypot(dx, dz);
-        const mx = (ax + bx) / 2, mz = (az + bz) / 2;
-        const yaw = Math.atan2(-dz, dx);
-        const mtx = propMatrix(mx, terrain.height(mx, mz) - 0.05, mz, yaw, 1);
-        mtx.scale(new THREE.Vector3(len / segLen, 1, 1));
-        batch.add('Fence', mtx, null);
-        this._addCollider({ x: ax, z: az, bx, bz, r: 0.12 }, owner);
+        const cur = ptAt(f + stepI, pb);
+        const yaw = Math.atan2(cur.x - prev.x, cur.z - prev.z);
+        fs.box(prev.x, prev.y + 0.42, prev.z, 0.07, 0.57, 0.07, yaw, postC);
+        beam(prev, cur, 0.48, railC);
+        beam(prev, cur, 0.82, railC2);
+        this._addCollider({ x: prev.x, z: prev.z, bx: cur.x, bz: cur.z, r: 0.12 }, owner);
+        prev = cur;
       }
+      fs.box(prev.x, prev.y + 0.42, prev.z, 0.07, 0.57, 0.07, 0, postC);
+      const fm = new THREE.Mesh(fs.build(), this.mat);
+      fm.castShadow = true;
+      fm.receiveShadow = true;
+      group.add(fm);
     }
     const pg = batch.build();
     if (pg) {

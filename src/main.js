@@ -3,11 +3,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
-import { World } from './world.js?v=breakables-f1-1';
+import { World } from './world.js?v=quickplay-fence-1';
 import { RaceWorld } from './raceworld.js?v=breakables-f1-1';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
 import { Online, lastRoom } from './online.js';
+import { Quickplay, QUICKPLAY_SEED } from './quickplay.js?v=quickplay-fence-1';
 import { seatChange, resumeRace } from './seats.js';
 import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=breakables-f1-1';
 import { cleanCode } from './net.js';
@@ -27,7 +28,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.6.5';
+const GAME_VERSION = 'v1.7.0';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
@@ -145,6 +146,7 @@ function buyDraft() {
   ui.note(total ? 'dream car bought and equipped' : 'dream car equipped');
   syncUi();
   if (online.active && !onlineRace) online.setProfile(profile());
+    if (quickplay.active) quickplay.setProfile(profile());
 }
 
 function tryUnlock(id, label) {
@@ -311,25 +313,20 @@ const ui = new UI({
     // show off new pipes with a little burst of flame
     if (settings.look.pipes !== before.pipes) car.fireBoost(2, 0.9);
     if (online.active && !onlineRace) online.setProfile(profile());
+    if (quickplay.active) quickplay.setProfile(profile());
   },
-  onCreateRoom: () => createRoom(),
-  onJoinRoom: (code) => joinRoom(code),
+  onQuickplay: () => startQuickplay(),
   onLeaveRoom: () => {
     audio.click();
-    online.leave();
-    ui.updateLobby(null);
-    ui.setOnlineStatus('left the room');
-  },
-  onHostStart: () => {
-    if (!online.isHost || state !== 'title') return;
-    audio.start();
-    online.startRace();
+    leaveQuickplay();
+    ui.setOnlineStatus('left online');
   },
   onName: (name) => {
     settings.name = String(name || '').trim().slice(0, 14) || settings.name;
     saveSettings();
     syncUi();
     if (online.active) online.setProfile(profile());
+    if (quickplay.active) quickplay.setProfile(profile());
   },
   onBots: (on) => {
     audio.click();
@@ -383,6 +380,7 @@ const ui = new UI({
     settings.paint = key;
     applyPaint();
     if (online.active && !onlineRace) online.setProfile(profile());
+    if (quickplay.active) quickplay.setProfile(profile());
     audio.start();
     audio.click();
     saveSettings();
@@ -509,6 +507,138 @@ showRaceBest();
 function showRaceBest() {
   const t = raceBest[`${settings.track}.${settings.difficulty}`];
   ui.setBest(t ? `your best here: ${fmtTime(t.time)} (${ordinal(t.place)})` : '3 laps against 5 rivals');
+}
+
+// ---- quickplay shared cruise -----------------------------------------------------------------
+
+const cruisePool = [];
+const cruiseCars = new Map(); // id -> { car, profile, buf, seen }
+const quickplay = new Quickplay({
+  onPlayers: (players, me, host) => {
+    ui.updateLobby({ players: players.map((p) => ({ ...p, host: p.id === 'h' })), me, host, code: 'shared cruise', settings: online.settings });
+    ui.setOnlineStatus(players.length > 1 ? `${players.length} drivers on the shared map` : 'on the shared map. others can drop in');
+    for (const p of players) {
+      const e = cruiseCars.get(p.id);
+      if (e) { e.profile = p; setCarLook(e.car, p.look); e.car.setPaint(p.paint); }
+    }
+  },
+  onSnap: (list) => {
+    const nowMs = performance.now();
+    for (const it of list) {
+      if (it.id === quickplay.myId) continue;
+      let e = cruiseCars.get(it.id);
+      if (!e) {
+        const c = cruisePool.pop() || new Car(carTemplate ? carTemplate.clone(true) : null, { lights: false });
+        scene.add(c.root);
+        e = { car: c, profile: quickplay.players.find((p) => p.id === it.id) || { name: 'driver', paint: '#F2B33D' }, buf: [], seen: nowMs };
+        cruiseCars.set(it.id, e);
+        setCarLook(c, e.profile.look);
+        c.setPaint(e.profile.paint);
+      }
+      e.buf.push({ t: nowMs, s: it.s });
+      if (e.buf.length > 5) e.buf.shift();
+      e.seen = nowMs;
+      e.car.root.visible = true;
+    }
+  },
+  onClosed: () => {
+    ui.setOnlineStatus('host left. hit quickplay to rejoin the map', true);
+    ui.note('online host left');
+    clearCruiseCars();
+    ui.updateLobby(null);
+  },
+  onFull: () => ui.setOnlineStatus('the shared map is full right now', true),
+});
+
+function clearCruiseCars() {
+  for (const e of cruiseCars.values()) {
+    e.car.root.removeFromParent();
+    cruisePool.push(e.car);
+  }
+  cruiseCars.clear();
+  ui.updateTags([]);
+}
+
+function leaveQuickplay() {
+  quickplay.leave();
+  clearCruiseCars();
+  ui.updateLobby(null);
+}
+
+function updateCruiseCars(dt) {
+  if (!world || world.isRace) return;
+  const nowMs = performance.now();
+  const target = nowMs - 120;
+  for (const [id, e] of cruiseCars) {
+    if (nowMs - e.seen > 4000) {
+      e.car.root.removeFromParent();
+      cruisePool.push(e.car);
+      cruiseCars.delete(id);
+      continue;
+    }
+    const b = e.buf;
+    if (!b.length) continue;
+    let s = b[b.length - 1].s;
+    for (let i = 0; i < b.length - 1; i++) {
+      if (target >= b[i].t && target <= b[i + 1].t) {
+        const f = (target - b[i].t) / Math.max(1, b[i + 1].t - b[i].t);
+        s = b[i + 1].s.slice();
+        s[0] = b[i].s[0] + (b[i + 1].s[0] - b[i].s[0]) * f;
+        s[1] = b[i].s[1] + (b[i + 1].s[1] - b[i].s[1]) * f;
+        s[2] = b[i].s[2] + (b[i + 1].s[2] - b[i].s[2]) * f;
+        s[3] = b[i].s[3] + wrapAngle(b[i + 1].s[3] - b[i].s[3]) * f;
+        break;
+      }
+    }
+    e.car.applyState(s, dt);
+  }
+}
+
+function updateCruiseTags() {
+  _tags.length = 0;
+  const w = innerWidth;
+  const h = innerHeight;
+  for (const [id, e] of cruiseCars) {
+    const c = e.car;
+    const d = Math.hypot(c.x - camera.position.x, c.z - camera.position.z);
+    _tagV.set(c.x, c.y + 1.45, c.z).project(camera);
+    const visible = c.root.visible && d < 140 && _tagV.z < 1 && Math.abs(_tagV.x) < 1.1 && Math.abs(_tagV.y) < 1.1;
+    _tags.push({ id, name: e.profile.name || 'driver', paint: e.profile.paint, visible, x: ((_tagV.x + 1) / 2) * w, y: ((1 - _tagV.y) / 2) * h, alpha: clamp(1.4 - d / 110, 0.3, 1) });
+  }
+  ui.updateTags(_tags);
+}
+
+async function startQuickplay() {
+  if (quickplay.active || state === 'loading' || state === 'rebuilding') return;
+  audio.start();
+  ui.setOnlineBusy(true);
+  ui.setOnlineStatus('finding the shared map...');
+  try {
+    await quickplay.connect(profile());
+    // everyone drives the same seeded endless map
+    state = 'rebuilding';
+    showLoadingScreen();
+    await frame();
+    world.dispose();
+    skids.clear();
+    tracks.clear();
+    score._reset();
+    const idx = makeWorld(QUICKPLAY_SEED);
+    car.resetTo(world.road, idx + (quickplay.slot || 0) * 15);
+    car.step(STEP, { throttle: 0, brake: 0, steer: 0, handbrake: false }, world);
+    await buildAround(car.x, car.z, idx, 0.05, 1);
+    placeCamera(1, true);
+    ui.hideLoading();
+    state = 'title';
+    ui.setOnlineBusy(false);
+    ui.setOnlineStatus(quickplay.isHost ? 'you are hosting the shared map' : 'joined the shared map');
+    startPlay();
+    ui.toast('shared cruise', 'same map for everyone online');
+  } catch (e) {
+    ui.setOnlineBusy(false);
+    quickplay.leave();
+    ui.setOnlineStatus(netError(e), true);
+  }
 }
 
 // ---- online ---------------------------------------------------------------------------------
@@ -911,20 +1041,10 @@ async function boot() {
   last = performance.now();
   requestAnimationFrame(loop);
 
-  // invite links: ?room=CODE opens the online tab and joins.
-  // after a refresh, hop back into the room this tab was in (and reopen it if we were hosting)
-  const room = cleanCode(new URLSearchParams(location.search).get('room'));
-  const prev = lastRoom();
-  if (prev && (room.length < 5 || prev.code === room)) {
+  if (new URLSearchParams(location.search).has('quickplay')) {
     settings.mode = 'online';
     syncUi();
-    if (prev.role === 'host') createRoom(prev.code);
-    else joinRoom(prev.code, true);
-  } else if (room.length === 5) {
-    settings.mode = 'online';
-    syncUi();
-    document.getElementById('mp-code').value = room;
-    joinRoom(room);
+    startQuickplay();
   }
 }
 
@@ -968,8 +1088,8 @@ function startPlay() {
     startRace(settings.track);
     return;
   }
-  if (settings.mode === 'online') {
-    if (online.isHost) online.startRace();
+  if (settings.mode === 'online' && !quickplay.active) {
+    startQuickplay();
     return;
   }
   audio.start();
@@ -1018,6 +1138,7 @@ function setPause(on) {
 async function newRoad() {
   if (state !== 'pause' && state !== 'play') return;
   if (race) return;
+  if (quickplay.active) { ui.note('shared map stays the same for everyone'); return; }
   state = 'rebuilding';
   ui.show('pause', false);
   const ld = document.getElementById('loading');
@@ -1238,6 +1359,7 @@ async function quitToMenu() {
   ui.show('hud', false);
   clearRace();
   const wasOnline = onlineRace;
+  if (quickplay.active) leaveQuickplay();
   onlineRace = false;
   onlineMenu = false;
   pendingGo = false;
@@ -1827,6 +1949,8 @@ function loop(now) {
   if (!(dt > 0)) dt = 1 / 60;
   dt = Math.min(dt, 0.1);
   online.pump(); // keep the line to the room alive, even while a track is loading
+  if (quickplay.active && state === 'play' && !race) quickplay.tick(dt, car.packState());
+  updateCruiseCars(dt);
   if (state === 'rebuilding') {
     post.render(dt);
     return;
@@ -1969,9 +2093,11 @@ function loop(now) {
   const gloom = Math.max(sky.night, weather.v.overcast * 0.55);
   car.updateVisual(dt, world, gloom);
   for (const c of raceCars) c.updateVisual(dt, world, gloom);
+  for (const e of cruiseCars.values()) if (e.car.root.visible) e.car.updateVisual(dt, world, gloom);
   if (world.setNight) world.setNight(gloom);
   placeCamera(dt);
   if (onlineRace && race && (state === 'play' || state === 'pause')) updateNameTags();
+  else if (quickplay.active && state === 'play') updateCruiseTags();
   sky.update(dt, camera, car.root.position);
   if (cloudMat) cloudMat.emissiveIntensity = 0.3 * (1 - sky.night) * (1 - weather.v.overcast * 0.8);
   post.setNight(gloom);

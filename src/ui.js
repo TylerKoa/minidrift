@@ -184,20 +184,11 @@ export class UI {
     lookSeg('#seg-pipes', PIPES, 'pipes');
     lookSeg('#seg-camber', CAMBERS, 'camber');
     // online
-    $('#mp-create').addEventListener('click', () => h.onCreateRoom());
-    $('#mp-join').addEventListener('click', () => h.onJoinRoom($('#mp-code').value));
-    $('#mp-code').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') h.onJoinRoom($('#mp-code').value);
-    });
-    $('#mp-code').addEventListener('input', (e) => {
-      e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
-    });
+    $('#mp-quickplay').addEventListener('click', () => h.onQuickplay());
     $('#mp-name').addEventListener('change', (e) => h.onName(e.target.value));
     $('#mp-name').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') e.target.blur();
     });
-    $('#mp-copy').addEventListener('click', () => h.onCopyLink());
-    $('#mp-start').addEventListener('click', () => h.onHostStart());
     $('#mp-leave').addEventListener('click', () => h.onLeaveRoom());
     $('#seg-bots').querySelectorAll('button').forEach((b) => b.addEventListener('click', () => h.onBots(b.dataset.v === 'on')));
     this.tagsEl = $('#tags');
@@ -342,7 +333,7 @@ export class UI {
     document.body.classList.toggle('title-online', online);
     if (document.activeElement !== $('#mp-name')) $('#mp-name').value = s.name || '';
     $('#btn-start').textContent = race ? 'start race' : 'start driving';
-    $('#title-tag').textContent = race ? 'tiny kart racing, big turbos' : online ? 'race your friends online' : 'a tiny, chill, endless drive';
+    $('#title-tag').textContent = race ? 'tiny kart racing, big turbos' : online ? 'shared online cruise map' : 'a tiny, chill, endless drive';
     $('#title-foot').textContent = race || online
       ? 'hold space to drift, let go to boost. tap space off a jump to trick.'
       : document.body.classList.contains('touch-mode')
@@ -359,7 +350,7 @@ export class UI {
   }
 
   setOnlineBusy(busy) {
-    for (const id of ['#mp-create', '#mp-join']) $(id).disabled = busy;
+    for (const id of ['#mp-quickplay']) $(id).disabled = busy;
   }
 
   // st: { players, settings, inRace, code, host, me } or null when not in a room
@@ -369,7 +360,7 @@ export class UI {
     b.toggle('mp-host', !!(st && st.host));
     b.toggle('mp-guest', !!(st && !st.host));
     if (!st) return;
-    $('#mp-room').textContent = st.code || '-----';
+    $('#mp-room').textContent = 'shared cruise';
     const ul = $('#mp-players');
     ul.innerHTML = '';
     for (const p of st.players) {
@@ -378,22 +369,15 @@ export class UI {
       li.innerHTML = `<span class="d"></span><span class="nm"></span>`;
       li.querySelector('.d').style.background = p.paint;
       li.querySelector('.nm').textContent = p.name;
-      if (p.host || p.waiting || p.away) {
+      if (true) {
         const t = document.createElement('span');
         t.className = 'badge';
-        t.textContent = p.host ? 'host' : p.away ? 'away' : 'next race';
+        t.textContent = p.host ? 'host' : 'online';
         li.appendChild(t);
       }
       ul.appendChild(li);
     }
-    const tr = TRACKS.find((t) => t.key === st.settings.track);
-    const df = DIFFICULTIES.find((d) => d.key === st.settings.difficulty);
-    $('#mp-guest').textContent = st.inRace
-      ? 'a race is on. you will be in the next one'
-      : `${tr ? tr.name : ''} · ${st.settings.bots ? `${df ? df.name : ''} bots` : 'no bots'}. waiting for the host to start`;
-    const mark = (sel, v) => document.querySelectorAll(sel).forEach((x) => x.classList.toggle('on', x.dataset.v === String(v)));
-    mark('#seg-bots button', st.settings.bots ? 'on' : 'off');
-    $('#mp-start').textContent = st.players.length > 1 ? `start race · ${st.players.length} players` : 'start race';
+    $('#mp-guest').textContent = st.players.length > 1 ? `${st.players.length} drivers on the map` : 'you are first on the map. others can drop in';
   }
 
   // online race? hides restart, relabels leave buttons
