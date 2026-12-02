@@ -10,7 +10,7 @@
 // player's seat warm, and a returning player gets their seat back.
 
 import { Room, PROTOCOL, MAX_PLAYERS, cleanCode } from './net.js';
-import { cleanLook, randomLook } from './carmodels.js';
+import { cleanLook, randomLook } from './carmodels.js?v=camber-1';
 
 const SEND_HZ = 20;
 const DELAY = 110; // ms of interpolation buffer

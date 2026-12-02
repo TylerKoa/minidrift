@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { ROAD } from './config.js';
 import { clamp, approach, damp, wrapAngle } from './noise.js';
-import { buildCarModel, DEFAULT_LOOK } from './carmodels.js';
+import { buildCarModel, DEFAULT_LOOK } from './carmodels.js?v=camber-1';
 
 export const CAR = {
   wheelBase: 1.08,
@@ -825,9 +825,11 @@ export class Car {
     // wheels
     const steerT = this.drifting ? clamp(-this.driftAngle * 0.9 + this.steer * 0.2, -0.6, 0.6) : (this.steer * CAR.steerMax) / (1 + this.speed * 0.05);
     this.steerVis = damp(this.steerVis, steerT, 14, dt);
+    const camber = this.look.camber === 2 ? 0.3 : this.look.camber === 1 ? 0.13 : 0;
     for (const w of this.wheels) {
       w.spinner.rotation.x += (this.vF / w.radius) * dt;
       if (w.front) w.pivot.rotation.y = this.steerVis;
+      w.pivot.rotation.z = camber * (w.left ? 1 : -1);
     }
 
     // lights

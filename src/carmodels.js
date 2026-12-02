@@ -39,8 +39,13 @@ export const PIPES = [
   { v: 0, name: 'stock' },
   { v: 1, name: 'XL exhaust' },
 ];
+export const CAMBERS = [
+  { v: 0, name: 'stock' },
+  { v: 1, name: 'mild' },
+  { v: 2, name: 'stance' },
+];
 
-export const DEFAULT_LOOK = { body: 'coupe', kit: 0, wing: 0, pipes: 0 };
+export const DEFAULT_LOOK = { body: 'coupe', kit: 0, wing: 0, pipes: 0, camber: 0 };
 
 // anything from storage or the network becomes a valid look
 export function cleanLook(l) {
@@ -50,6 +55,7 @@ export function cleanLook(l) {
     kit: o.kit ? 1 : 0,
     wing: o.wing === 2 ? 2 : o.wing ? 1 : 0,
     pipes: o.pipes ? 1 : 0,
+    camber: o.camber === 2 ? 2 : o.camber ? 1 : 0,
   };
 }
 
@@ -60,6 +66,7 @@ export function randomLook(rng = Math.random) {
     kit: rng() < 0.35 ? 1 : 0,
     wing: rng() < 0.45 ? (rng() < 0.3 ? 2 : 1) : 0,
     pipes: rng() < 0.3 ? 1 : 0,
+    camber: rng() < 0.35 ? (rng() < 0.4 ? 2 : 1) : 0,
   };
 }
 
@@ -462,7 +469,7 @@ export function buildCarModel(template, lookIn) {
 
 // The Blender pickup as-is (no bolt-on mods: they're shaped for the cars).
 function buildTruck(lookIn) {
-  const look = { ...lookIn, kit: 0, wing: 0, pipes: 0 };
+  const look = { ...lookIn, kit: 0, wing: 0, pipes: 0, camber: lookIn.camber || 0 };
   const t = truckTemplate;
   t.updateMatrixWorld(true);
   const src = t.getObjectByName('Truck') || t;

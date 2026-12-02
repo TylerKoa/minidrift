@@ -8,6 +8,8 @@ export const UNLOCK_COSTS = {
   'mod:wing:1': 6,
   'mod:wing:2': 12,
   'mod:pipes:1': 8,
+  'mod:camber:1': 6,
+  'mod:camber:2': 12,
   'paint:sunset': 3,
   'paint:magma': 4,
   'paint:sakura': 4,
@@ -53,5 +55,6 @@ export function selectedUnlockIds(settings) {
   if (look.kit) ids.push(unlockId('mod', `kit:${look.kit}`));
   if (look.wing) ids.push(unlockId('mod', `wing:${look.wing}`));
   if (look.pipes) ids.push(unlockId('mod', `pipes:${look.pipes}`));
+  if (look.camber) ids.push(unlockId('mod', `camber:${look.camber}`));
   return ids;
 }

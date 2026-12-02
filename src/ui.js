@@ -17,7 +17,7 @@ export const GLOWS = [
 ];
 
 import { TRACKS, DIFFICULTIES } from './tracks.js';
-import { BODIES, KITS, WINGS, PIPES } from './carmodels.js';
+import { BODIES, KITS, WINGS, PIPES, CAMBERS } from './carmodels.js?v=camber-1';
 import { ordinal, fmtTime } from './race.js';
 
 const TRACK_ICONS = {
@@ -180,6 +180,7 @@ export class UI {
     lookSeg('#seg-kit', KITS, 'kit');
     lookSeg('#seg-wing', WINGS, 'wing');
     lookSeg('#seg-pipes', PIPES, 'pipes');
+    lookSeg('#seg-camber', CAMBERS, 'camber');
     // online
     $('#mp-create').addEventListener('click', () => h.onCreateRoom());
     $('#mp-join').addEventListener('click', () => h.onJoinRoom($('#mp-code').value));
@@ -308,11 +309,12 @@ export class UI {
     mark('#seg-kit button', look.kit || 0);
     mark('#seg-wing button', look.wing || 0);
     mark('#seg-pipes button', look.pipes || 0);
+    mark('#seg-camber button', look.camber || 0);
     this._syncUnlocks(s);
     const body = BODIES.find((b) => b.key === look.body) || BODIES[0];
     // the truck doesn't take the bolt-on mods
     for (const id of ['#seg-kit', '#seg-wing', '#seg-pipes']) $(id).querySelectorAll('button').forEach((b) => (b.disabled = !!body.fixed));
-    const mods = body.fixed ? 0 : (look.kit ? 1 : 0) + (look.wing ? 1 : 0) + (look.pipes ? 1 : 0);
+    const mods = (body.fixed ? 0 : (look.kit ? 1 : 0) + (look.wing ? 1 : 0) + (look.pipes ? 1 : 0)) + (look.camber ? 1 : 0);
     $('#garage-sum').textContent = mods ? `${body.name} +${mods}` : body.name;
     mark('#track-list .track-btn', s.track);
     mark('#seg-diff button', s.difficulty);

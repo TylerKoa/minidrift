@@ -9,17 +9,17 @@ import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
 import { Online, lastRoom } from './online.js';
 import { seatChange, resumeRace } from './seats.js';
-import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js';
+import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=camber-1';
 import { cleanCode } from './net.js';
 import { PropLibrary } from './props.js';
-import { Car, BOOST_COLORS, carSnow } from './car.js';
+import { Car, BOOST_COLORS, carSnow } from './car.js?v=camber-1';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
 import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js?v=mobile-ui-1';
 import { DriftScore, tierFor } from './score.js?v=screws-1';
-import { UI } from './ui.js?v=mobile-ui-1';
+import { UI } from './ui.js?v=camber-1';
 import { unlockId, unlockCost, isUnlocked, selectedUnlockIds } from './unlocks.js';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
@@ -103,6 +103,7 @@ if (!isUnlocked(settings, unlockId('car', settings.look.body))) settings.look.bo
 if (settings.look.kit && !isUnlocked(settings, unlockId('mod', `kit:${settings.look.kit}`))) settings.look.kit = 0;
 if (settings.look.wing && !isUnlocked(settings, unlockId('mod', `wing:${settings.look.wing}`))) settings.look.wing = 0;
 if (settings.look.pipes && !isUnlocked(settings, unlockId('mod', `pipes:${settings.look.pipes}`))) settings.look.pipes = 0;
+if (settings.look.camber && !isUnlocked(settings, unlockId('mod', `camber:${settings.look.camber}`))) settings.look.camber = 0;
 
 function tryUnlock(id, label) {
   if (isUnlocked(settings, id)) return true;
@@ -242,6 +243,7 @@ const ui = new UI({
     if (next.kit !== settings.look.kit && next.kit) checks.push([unlockId('mod', `kit:${next.kit}`), 'widebody']);
     if (next.wing !== settings.look.wing && next.wing) checks.push([unlockId('mod', `wing:${next.wing}`), next.wing === 2 ? 'XL wing' : 'spoiler']);
     if (next.pipes !== settings.look.pipes && next.pipes) checks.push([unlockId('mod', `pipes:${next.pipes}`), 'XL exhaust']);
+    if (next.camber !== settings.look.camber && next.camber) checks.push([unlockId('mod', `camber:${next.camber}`), next.camber === 2 ? 'stance camber' : 'mild camber']);
     for (const [id, label] of checks) if (!tryUnlock(id, label)) { ui.sync(settings); return; }
     const before = settings.look;
     settings.look = next;
