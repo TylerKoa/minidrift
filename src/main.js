@@ -2,8 +2,8 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
-import { World } from './world.js?v=quickplay-fence-1';
+import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD, GOOGLE_CLIENT_ID } from './config.js?v=biomes-achievements-1';
+import { World } from './world.js?v=biomes-achievements-1';
 import { RaceWorld } from './raceworld.js?v=breakables-f1-1';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
@@ -12,7 +12,7 @@ import { Quickplay, QUICKPLAY_SEED } from './quickplay.js?v=quickplay-fence-1';
 import { seatChange, resumeRace } from './seats.js';
 import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=breakables-f1-1';
 import { cleanCode } from './net.js';
-import { PropLibrary } from './props.js?v=breakables-f1-1';
+import { PropLibrary } from './props.js?v=biomes-achievements-1';
 import { Car, BOOST_COLORS, carSnow } from './car.js?v=reverse-drift-1';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
@@ -20,7 +20,7 @@ import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js?v=mobile-ui-1';
 import { DriftScore, tierFor } from './score.js?v=breakables-f1-1';
-import { UI } from './ui.js?v=pro-smoke-fix-1';
+import { UI } from './ui.js?v=biomes-achievements-1';
 import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=free-vibe-weather-1';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
@@ -28,7 +28,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.7.1';
+const GAME_VERSION = 'v1.8.0';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
@@ -40,7 +40,7 @@ const DEFAULTS = {
   mode: 'endless', track: 'woods', difficulty: 'normal', name: '',
   look: { ...DEFAULT_LOOK },
   glow: 'off', smoke: 'cloud',
-  screws: 0, unlocked: {},
+  screws: 0, unlocked: {}, achievements: {}, account: null,
 };
 function loadSettings() {
   try {
@@ -48,6 +48,8 @@ function loadSettings() {
     const merged = { ...DEFAULTS, ...s };
     merged.screws = Math.max(0, Math.floor(Number(merged.screws) || 0));
     merged.unlocked = merged.unlocked && typeof merged.unlocked === 'object' ? { ...merged.unlocked } : {};
+    merged.achievements = merged.achievements && typeof merged.achievements === 'object' ? { ...merged.achievements } : {};
+    merged.account = merged.account && typeof merged.account === 'object' ? merged.account : null;
     // older saves predate screw unlocks: keep whatever setup they already had
     if (!s.unlocked) for (const id of selectedUnlockIds(merged)) if (unlockCost(id) > 0) merged.unlocked[id] = true;
     return merged;
@@ -58,9 +60,69 @@ function loadSettings() {
 function saveSettings() {
   try {
     localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    if (settings.account && settings.account.sub) localStorage.setItem(`${SETTINGS_KEY}.google.${settings.account.sub}`, JSON.stringify(settings));
   } catch {
     /* private mode etc. */
   }
+}
+
+function unlockBiomeAchievement(bi) {
+  const b = BIOMES[bi];
+  if (!b) return;
+  settings.achievements = settings.achievements || {};
+  const id = `biome:${b.key}`;
+  if (settings.achievements[id]) return;
+  settings.achievements[id] = true;
+  settings.screws += 5;
+  ui.popup('achievement', `${b.name} found · +5 screws`, 'best');
+  audio.chime(3);
+  const found = BIOMES.filter((x) => settings.achievements[`biome:${x.key}`]).length;
+  if (found === BIOMES.length && !settings.achievements['biome:all']) {
+    settings.achievements['biome:all'] = true;
+    settings.screws += 25;
+    ui.popup('achievement', 'every biome found · +25 screws', 'best');
+  }
+  saveSettings();
+  ui.renderAchievements(settings);
+}
+
+// Google sign-in (Google Identity Services). The ID token identifies the account for the
+// local save slot; cross-device cloud sync would need a backend, so saves stay on-device.
+function initGoogleSignIn() {
+  const host = document.getElementById('google-signin');
+  if (!host) return;
+  if (!GOOGLE_CLIENT_ID) {
+    host.innerHTML = '<button class="btn ghost small" id="btn-google-setup">sign in with google</button>';
+    document.getElementById('btn-google-setup').addEventListener('click', () => ui.note('google sign-in needs a client id in config'));
+    return;
+  }
+  const script = document.createElement('script');
+  script.src = 'https://accounts.google.com/gsi/client';
+  script.async = true;
+  script.onload = () => {
+    google.accounts.id.initialize({
+      client_id: GOOGLE_CLIENT_ID,
+      callback: (resp) => {
+        try {
+          const payload = JSON.parse(atob(resp.credential.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+          settings.account = { sub: payload.sub, name: payload.name, email: payload.email, picture: payload.picture };
+          const slot = JSON.parse(localStorage.getItem(`${SETTINGS_KEY}.google.${payload.sub}`) || 'null');
+          if (slot) {
+            settings.achievements = { ...(slot.achievements || {}), ...settings.achievements };
+            settings.unlocked = { ...(slot.unlocked || {}), ...settings.unlocked };
+            settings.screws = Math.max(settings.screws || 0, slot.screws || 0);
+          }
+          saveSettings();
+          syncUi();
+          ui.note('signed in with google');
+        } catch {
+          ui.note('google sign-in failed');
+        }
+      },
+    });
+    google.accounts.id.renderButton(host, { theme: 'outline', size: 'medium', text: 'signin_with' });
+  };
+  document.head.appendChild(script);
 }
 function loadBest() {
   try {
@@ -109,6 +171,7 @@ if (settings.look.camber && !isUnlocked(settings, unlockId('mod', `camber:${sett
 
 function syncUi() {
   ui.sync(garageDraft ? { ...settings, draft: garageDraft } : settings);
+  ui.renderAchievements(settings);
 }
 
 function equippedDraft() {
@@ -316,6 +379,7 @@ const ui = new UI({
     if (quickplay.active) quickplay.setProfile(profile());
   },
   onQuickplay: () => startQuickplay(),
+  onGoogleSignOut: () => { settings.account = null; saveSettings(); syncUi(); ui.note('signed out'); },
   onLeaveRoom: () => {
     audio.click();
     leaveQuickplay();
@@ -1005,6 +1069,7 @@ async function boot() {
   ui.setBodyAvailable('truck', !!truckRoot);
   if (settings.look && settings.look.body === 'truck' && !truckRoot) settings.look.body = 'coupe';
   syncUi();
+  initGoogleSignIn();
 
   lib = new PropLibrary(propsRoot);
   carTemplate = carRoot ? carRoot.clone(true) : null;
@@ -2060,6 +2125,7 @@ function loop(now) {
       biomeShown = bi;
       minimap.setBiomeColor(BIOMES[bi].grass[2]);
       ui.toast(BIOMES[bi].name);
+      unlockBiomeAchievement(bi);
     }
 
     // gentle nudge when the car sits stuck off-road

@@ -2,8 +2,9 @@
 // chunk with biome-specific colors baked into vertex colors (one draw call per chunk).
 
 import * as THREE from 'three';
-import { ROAD, TERRAIN, BIOMES } from './config.js';
+import { ROAD, TERRAIN, BIOMES } from './config.js?v=biomes-achievements-1';
 import { mulberry32, hashInts } from './noise.js';
+import { Shapes } from './shapes.js';
 
 const cleanName = (n) => (n || '').replace(/\.\d+$/, '');
 
@@ -326,5 +327,43 @@ export function scatterChunk(world, cx, cz) {
     }
   }
 
-  return { geometry: batch.build(), colliders, breakables, windmills };
+  // special biome props built from simple shapes: candy sweets and toy-room blocks
+  let extraGeometry = null;
+  if (chunkBiome.key === 'candy' || chunkBiome.key === 'toyroom') {
+    const sh = new Shapes(3000);
+    const candyCols = ['#FF6FB5', '#7FE7C4', '#FFD166', '#B497E8', '#FF8FA3'].map((c) => new THREE.Color(c));
+    const toyCols = ['#E0413F', '#F2B33D', '#4A7FD6', '#59C135', '#FF7A45'].map((c) => new THREE.Color(c));
+    const white = new THREE.Color('#FFFFFF');
+    for (let k = 0; k < 14; k++) {
+      const x = x0 + 4 + rng() * (S - 8);
+      const z = z0 + 4 + rng() * (S - 8);
+      const h = terrain.height(x, z);
+      const d = terrain._d;
+      if (d < hw + 5 || h < wl + 0.8) continue;
+      const c = (chunkBiome.key === 'candy' ? candyCols : toyCols)[Math.floor(rng() * 5)];
+      if (chunkBiome.key === 'candy') {
+        if (rng() < 0.55) {
+          // lollipop: striped stick + flat candy disc
+          sh.cyl(x, h - 0.1, z, 0.07, 1.7, 6, white);
+          sh.cyl(x, h + 1.55, z, 0.55 + rng() * 0.25, 0.12, 12, c, white);
+        } else {
+          // gumdrop
+          sh.cyl(x, h - 0.05, z, 0.5 + rng() * 0.3, 0.7 + rng() * 0.4, 9, c, white, 0.08);
+        }
+        colliders.push({ x, z, r: 0.35 });
+      } else {
+        if (rng() < 0.6) {
+          const sz = 0.7 + rng() * 0.7;
+          sh.box(x, h + sz / 2 - 0.05, z, sz / 2, sz / 2, sz / 2, rng() * 3.14, c);
+          colliders.push({ x, z, r: sz * 0.55 });
+        } else {
+          // chunky toy crayon lying on the carpet
+          sh.cylH(x, h + 0.16, z, 0.14, 1.6 + rng(), rng() * 3.14, 8, c, white);
+        }
+      }
+    }
+    extraGeometry = sh.build();
+  }
+
+  return { geometry: batch.build(), extraGeometry, colliders, breakables, windmills };
 }

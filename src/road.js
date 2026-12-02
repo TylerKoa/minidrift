@@ -2,7 +2,7 @@
 // The road always heads roughly +Z (heading kept within about +-65 degrees), so z is monotonic
 // along the road. That makes nearest-point queries a simple binary search.
 
-import { ROAD } from './config.js';
+import { ROAD } from './config.js?v=biomes-achievements-1';
 import { mulberry32, clamp } from './noise.js';
 
 export class Road {

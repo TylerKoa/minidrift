@@ -2,7 +2,7 @@
 // knockable cones, spinning windmills and the water plane.
 
 import * as THREE from 'three';
-import { ROAD, TERRAIN, BIOMES } from './config.js';
+import { ROAD, TERRAIN, BIOMES } from './config.js?v=biomes-achievements-1';
 import { Road } from './road.js?v=screws-1';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Terrain } from './terrain.js';
@@ -388,6 +388,10 @@ export class World {
     const asph = new THREE.Color('#4C5061');
     const asph2 = new THREE.Color('#474B5B');
     const lineC = new THREE.Color('#F6F0E2');
+    const toyA = new THREE.Color('#FF7A1A');
+    const toyB = new THREE.Color('#F26419');
+    const toyEdge = new THREE.Color('#FFD166');
+    const toyShoulder = new THREE.Color('#2E6FD8');
     const dirt = new THREE.Color();
     const bi = {};
     const P = (i, o, y) => {
@@ -398,7 +402,9 @@ export class World {
     };
     for (let i = i0; i < i1; i++) {
       const j = i + 1;
-      const shade = (hashInts(i, 7, this.seed) % 100) / 100 < 0.5 ? asph : asph2;
+      terrain.biomeAt(road.x[i], road.z[i], bi);
+      const toy = BIOMES[bi.w > 0.5 ? bi.b : bi.a].key === 'toyroom';
+      const shade = toy ? ((hashInts(i, 7, this.seed) % 100) / 100 < 0.5 ? toyA : toyB) : ((hashInts(i, 7, this.seed) % 100) / 100 < 0.5 ? asph : asph2);
       // asphalt (two lanes)
       const aL = P(i, hw, lift), aC = P(i, 0, lift), aR = P(i, -hw, lift);
       const bL = P(j, hw, lift), bC = P(j, 0, lift), bR = P(j, -hw, lift);
@@ -407,6 +413,7 @@ export class World {
       // gravel shoulders
       terrain.biomeAt(road.x[i], road.z[i], bi);
       dirt.set(BIOMES[bi.a].dirt).lerp(new THREE.Color(BIOMES[bi.b].dirt), bi.w).multiplyScalar(0.92);
+      if (toy) dirt.copy(toyShoulder);
       const sLo = P(i, hw + sh, 0.015), sLi = P(i, hw, lift * 0.85);
       const tLo = P(j, hw + sh, 0.015), tLi = P(j, hw, lift * 0.85);
       asphalt.quad(sLi, sLo, tLi, tLo, dirt);
@@ -417,7 +424,7 @@ export class World {
       const ly = lift + 0.006;
       for (const side of [1, -1]) {
         const o1 = side * (hw - 0.28), o2 = side * (hw - 0.44);
-        lines.quad(P(i, o1, ly), P(i, o2, ly), P(j, o1, ly), P(j, o2, ly), lineC);
+        lines.quad(P(i, o1, ly), P(i, o2, ly), P(j, o1, ly), P(j, o2, ly), toy ? toyEdge : lineC);
       }
       // dashed center line: 4 m on, 4 m off
       if (Math.floor(i / 2) % 2 === 0) lines.quad(P(i, 0.08, ly), P(i, -0.08, ly), P(j, 0.08, ly), P(j, -0.08, ly), lineC);
@@ -631,6 +638,12 @@ export class World {
     const group = new THREE.Group();
     if (res.geometry) {
       const mesh = new THREE.Mesh(res.geometry, this.mat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    if (res.extraGeometry) {
+      const mesh = new THREE.Mesh(res.extraGeometry, this.mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);

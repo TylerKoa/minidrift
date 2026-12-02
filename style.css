@@ -1966,3 +1966,13 @@ body.touch-mode .hud-br {
     height: 36px;
   }
 }
+
+.ach-head { display:flex; justify-content:space-between; align-items:center; margin: 6px 0 10px; font-weight:700; }
+.ach-list { list-style:none; margin:0; padding:0; display:grid; gap:6px; max-height: 300px; overflow:auto; }
+.ach-list li { display:flex; align-items:center; gap:8px; padding:7px 9px; border-radius:10px; background: rgba(255,255,255,0.08); }
+.ach-list li.locked { opacity:0.55; }
+.ach-dot { width:14px; height:14px; border-radius:50%; flex:0 0 auto; border:2px solid rgba(255,255,255,0.5); }
+.ach-name { flex:1; }
+.ach-season { font-size:12px; opacity:0.8; }
+.ach-note, .account-status { font-size:13px; opacity:0.85; margin:8px 0; }
+#google-signin { margin:8px 0; }

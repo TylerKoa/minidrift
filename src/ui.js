@@ -1,6 +1,6 @@
 // DOM side: title, HUD, pause menu, toasts and popups.
 
-import { PAINTS, VIBES } from './config.js';
+import { PAINTS, VIBES, BIOMES } from './config.js?v=biomes-achievements-1';
 import { tierFor } from './score.js?v=screws-1';
 import { unlockId, unlockCost, isUnlocked, draftUnlockCost } from './unlocks.js?v=free-vibe-weather-1';
 import { WEATHERS } from './weather.js';
@@ -232,6 +232,7 @@ export class UI {
     $('#vol-music').addEventListener('input', (e) => h.onMusicVol(+e.target.value));
     $('#vol-sfx').addEventListener('input', (e) => h.onSfxVol(+e.target.value));
     $('#btn-update').addEventListener('click', () => h.onUpdateGame());
+    $('#btn-google-signout').addEventListener('click', () => h.onGoogleSignOut());
     // keep keyboard focus off buttons so space/arrows go to the car
     document.addEventListener('click', (e) => {
       if (e.target.closest('button')) e.target.closest('button').blur();
@@ -342,6 +343,35 @@ export class UI {
   }
 
   // ---- online lobby ---------------------------------------------------------------------
+
+  renderAchievements(settings) {
+    const list = $('#ach-list');
+    if (!list) return;
+    const ach = settings.achievements || {};
+    const found = BIOMES.filter((b) => ach[`biome:${b.key}`]).length;
+    $('#ach-count').textContent = `${found}/${BIOMES.length}`;
+    list.innerHTML = '';
+    for (const b of BIOMES) {
+      const li = document.createElement('li');
+      const done = !!ach[`biome:${b.key}`];
+      li.className = done ? 'done' : 'locked';
+      li.innerHTML = `<span class="ach-dot"></span><span class="ach-name"></span><span class="ach-season"></span>`;
+      li.querySelector('.ach-dot').style.background = b.grass[2];
+      li.querySelector('.ach-name').textContent = done ? b.name : '???';
+      li.querySelector('.ach-season').textContent = done ? b.season : 'not found';
+      list.appendChild(li);
+    }
+    const all = document.createElement('li');
+    all.className = ach['biome:all'] ? 'done' : 'locked';
+    all.innerHTML = `<span class="ach-dot"></span><span class="ach-name"></span><span class="ach-season"></span>`;
+    all.querySelector('.ach-dot').style.background = '#FFD166';
+    all.querySelector('.ach-name').textContent = ach['biome:all'] ? 'Every Biome Found' : '???';
+    all.querySelector('.ach-season').textContent = ach['biome:all'] ? 'complete' : `${found}/${BIOMES.length}`;
+    list.appendChild(all);
+    const acct = settings.account;
+    $('#account-status').textContent = acct ? `signed in as ${acct.name || acct.email || 'google account'}` : 'saving on this device';
+    $('#btn-google-signout').classList.toggle('hidden', !acct);
+  }
 
   setOnlineStatus(text, err = false) {
     const el = $('#mp-status');
