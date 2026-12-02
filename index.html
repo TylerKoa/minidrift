@@ -12,7 +12,12 @@
     <meta property="og:image" content="https://tylerkoa.github.io/minidrift/og.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#ff7a59" />
-    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./favicon.svg?v=app-icon-1" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./favicon.svg?v=app-icon-1" />
+    <link rel="manifest" href="./manifest.webmanifest?v=app-icon-1" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Mini Drift" />
     <link rel="stylesheet" href="./style.css?v=pro-cruise-1" />
     <script type="importmap">
       {
@@ -31,7 +36,7 @@
         <div class="logo small"><span class="l1">mini</span><span class="l2">drift</span></div>
         <div class="load-text">building a tiny world<span class="dots"><i>.</i><i>.</i><i>.</i></span></div>
         <div class="load-bar"><i id="load-fill"></i></div>
-        <div class="load-version" id="loading-version">v1.6.2</div>
+        <div class="load-version" id="loading-version">v1.6.3</div>
       </div>
     </div>
 
@@ -309,7 +314,7 @@
             </div>
           <div class="opt">
               <span class="lbl">game version</span>
-              <button id="btn-update" class="btn small">update game · v1.6.2</button>
+              <button id="btn-update" class="btn small">update game · v1.6.3</button>
             </div>
         </div>
         <div class="pause-foot">
@@ -355,6 +360,6 @@
 
     <div id="error" class="screen hidden"><div class="load-card"><b>Something went wrong.</b><pre id="error-text"></pre></div></div>
 
-    <script type="module" src="./src/main.js?v=night-glow-1"></script>
+    <script type="module" src="./src/main.js?v=app-icon-1"></script>
   </body>
 </html>

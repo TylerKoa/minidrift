@@ -1,0 +1,17 @@
+{
+  "name": "Mini Drift",
+  "short_name": "Mini Drift",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#2a0a5e",
+  "theme_color": "#ff7a59",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
