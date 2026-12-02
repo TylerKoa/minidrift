@@ -43,6 +43,7 @@ export class UI {
       screws: $('#screws'),
       cruise: $('#cruise-chip'),
       cruiseBtn: $('#btn-cruise'),
+      proBtn: $('#btn-pro'),
       score: $('#score'),
       best: $('#best'),
       drift: $('#drift'),
@@ -571,10 +572,13 @@ export class UI {
       e.gauge.style.strokeDashoffset = off;
       L.g = off;
     }
-    if (L.cruise !== d.cruise) {
-      e.cruise.classList.toggle('hidden', !d.cruise);
+    const cruiseKey = d.pro ? 'pro' : d.cruise ? 'cruise' : '';
+    if (L.cruise !== cruiseKey) {
+      e.cruise.classList.toggle('hidden', !cruiseKey);
+      e.cruise.textContent = d.pro ? 'pro drift on' : 'cruise on';
       if (e.cruiseBtn) e.cruiseBtn.classList.toggle('on', !!d.cruise);
-      L.cruise = d.cruise;
+      if (e.proBtn) e.proBtn.classList.toggle('on', !!d.pro);
+      L.cruise = cruiseKey;
     }
     const dr = d.drift;
     const on = dr.active || this._failHold > 0;

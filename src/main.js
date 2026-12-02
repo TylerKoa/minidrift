@@ -19,7 +19,7 @@ import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js?v=mobile-ui-1';
 import { DriftScore, tierFor } from './score.js?v=screws-1';
-import { UI } from './ui.js?v=update-version-1';
+import { UI } from './ui.js?v=pro-cruise-1';
 import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=garage-draft-1';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
@@ -27,7 +27,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.5.0';
+const GAME_VERSION = 'v1.6.0';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
@@ -237,9 +237,11 @@ let onlineMenu = false; // pause menu open during an online race (the race keeps
 let pendingGo = false; // the host said go before this machine finished building the track
 let garageOpen = false;
 let garageDraft = null;
+let garageSmokeT = 0;
 const garage = { angle: 2.4, pitch: 0, drag: false, idle: 0, px: 0, py: 0 };
 let state = 'loading'; // loading | title | play | pause | rebuilding
 let cruise = false;
+let proCruise = false;
 let hudOn = true;
 let skyT = (VIBES.find((v) => v.key === settings.vibe) || VIBES[2]).t;
 let playTime = 0;
@@ -445,7 +447,15 @@ const ui = new UI({
       audio.start();
       audio.click();
       syncUi();
-      if (car) for (let i = 0; i < 6; i++) smoke.emit(key, car.x, car.y + 0.3, car.z, car.vx, car.vz, 0.6, sky.night);
+      garageSmokeT = 1;
+      if (car) {
+        const bx = -Math.sin(car.yaw) * 2.2;
+        const bz = -Math.cos(car.yaw) * 2.2;
+        for (let i = 0; i < 2; i++) {
+          car.rearWheelWorld(_wp, i);
+          for (let j = 0; j < 5; j++) smoke.emit(key, _wp.x, _wp.y + 0.12, _wp.z, bx, bz, 0.85, sky.night);
+        }
+      }
       return;
     }
     if (!tryUnlock(unlockId('smoke', key), 'that smoke')) { syncUi(); return; }
@@ -1195,6 +1205,7 @@ async function startRace(trackKey, cfg = null, joining = false) {
     ui.hideLoading();
   }
   cruise = false;
+  proCruise = false;
   state = 'play';
   playTime = 0;
   ui.show('hud', true);
@@ -1236,6 +1247,7 @@ async function quitToMenu() {
   mode = 'endless';
   ui.setMode('endless');
   cruise = false;
+  proCruise = false;
   if (wasOnline) settings.mode = 'online';
   if (wasRace) {
     showLoadingScreen();
@@ -1351,6 +1363,32 @@ function autopilot(maxSpeed) {
   const throttle = car.speed < vTarget ? clamp((vTarget - car.speed) * 0.45, 0.15, 1) : 0;
   const brake = car.speed > vTarget + 1.5 ? clamp((car.speed - vTarget - 1.5) * 0.3, 0, 1) : 0;
   return { throttle, brake, steer, handbrake: false };
+}
+
+const _pt2 = {};
+function proAutopilot() {
+  const road = world.road;
+  const q = car.q;
+  const fi = q.index ?? road.indexAtZ(car.z);
+  const look = 9 + car.speed * 0.85;
+  const p = road.pointAt(fi + look / ROAD.step, _pt);
+  const ahead = road.pointAt(fi + (look + 24) / ROAD.step, _pt2);
+  const turn = wrapAngle(ahead.h - p.h);
+  const lane = -1.35;
+  const tx = p.x + Math.cos(p.h) * lane;
+  const tz = p.z - Math.sin(p.h) * lane;
+  const want = Math.atan2(tx - car.x, tz - car.z);
+  const err = wrapAngle(want - car.yaw);
+  const k = road.curvatureAhead(fi, 42 + car.speed * 1.8);
+  const vTarget = Math.min(34, Math.max(15, Math.sqrt(18 / Math.max(k, 1e-4))));
+  const wantDrift = car.speed > 11 && (k > 0.024 || Math.abs(err) > 0.2 || Math.abs(turn) > 0.22);
+  let steer = clamp(err * 3.1 + turn * 1.7, -1, 1);
+  if (car.drifting) steer = clamp(err * 2.7 + Math.sign(turn || err) * 0.55, -1, 1);
+  const offLine = Math.abs(q.lat || 0) > 3.1;
+  const throttle = car.speed < vTarget ? 1 : 0;
+  const brake = car.speed > vTarget + 2.2 || offLine ? clamp((car.speed - vTarget) * 0.35, 0.25, 1) : 0;
+  const handbrake = wantDrift && !car.drifting && Math.floor(performance.now() / 130) % 2 === 0;
+  return { throttle: brake ? 0 : throttle, brake, steer, handbrake };
 }
 
 // ---- camera -------------------------------------------------------------------------------
@@ -1592,6 +1630,18 @@ function updateEffects(dt) {
   tracks.material.opacity = clamp((snowCover() - 0.15) * 2, 0, 1);
   skids.update(dt);
   tracks.update(dt);
+  if (garageOpen && garageDraft && car) {
+    garageSmokeT += dt;
+    if (garageSmokeT > 0.28) {
+      garageSmokeT = 0;
+      const bx = -Math.sin(car.yaw) * 2.2;
+      const bz = -Math.cos(car.yaw) * 2.2;
+      for (let i = 0; i < 2; i++) {
+        car.rearWheelWorld(_wp, i);
+        smoke.emit(garageDraft.smoke, _wp.x, _wp.y + 0.12, _wp.z, bx, bz, 0.85, sky.night);
+      }
+    }
+  }
   smoke.update(dt, camera.position, sky.night);
   puffs.update(dt, camera.position);
   sparks.update(dt);
@@ -1644,7 +1694,16 @@ function handleActions() {
       if (race) ui.note('no cruise control in a race!');
       else {
         cruise = !cruise;
+        if (cruise) proCruise = false;
         ui.note(cruise ? 'cruise on. steer any time' : 'cruise off');
+      }
+    }
+    if (input.take('pro')) {
+      if (race) ui.note('no pro drift in a race!');
+      else {
+        proCruise = !proCruise;
+        if (proCruise) cruise = false;
+        ui.note(proCruise ? 'pro drift on' : 'pro drift off');
       }
     }
     if (race && resultsShown && !onlineRace && (input.take('start') || input.take('padA'))) startRace(world.def.key);
@@ -1698,6 +1757,15 @@ function driveInput() {
   if (onlineRace && race && document.hidden && race.started) {
     const me = race.player;
     return me.driver.drive(1 / 30, { racers: race.racers, self: me, traffic: world.traffic });
+  }
+  if (proCruise) {
+    const ap = proAutopilot();
+    return {
+      throttle: raw.brake ? 0 : ap.throttle,
+      brake: raw.brake ? raw.brake : ap.brake,
+      steer: clamp(ap.steer + raw.steer * 0.3, -1, 1),
+      handbrake: ap.handbrake || raw.handbrake,
+    };
   }
   if (cruise) {
     // same autopilot as the title/menu drive; steering and braking still let the player take over
@@ -1879,6 +1947,7 @@ function loop(now) {
       biome: BIOMES[biomeShown].name,
       weather: settings.weather === 'auto' ? `auto: ${weather.type}` : weather.type,
       cruise,
+      pro: proCruise,
       dt,
       drift: { active: score.active, chain: score.chain, mult: score.mult, idleFrac: score.idleFrac },
     });

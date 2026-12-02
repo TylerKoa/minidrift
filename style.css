@@ -1783,6 +1783,25 @@ body.garage-open #game {
 .touch .t-cruise.down {
   transform: translate(-50%, 2px);
 }
+.touch .t-pro {
+  position: fixed;
+  left: 50%;
+  bottom: calc(208px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  width: auto;
+  height: 42px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 15px;
+  box-shadow: 0 3px 0 var(--ink);
+}
+.touch .t-pro.on {
+  background: var(--coral);
+  color: var(--cream);
+}
+.touch .t-pro.down {
+  transform: translate(-50%, 2px);
+}
 body.touch-mode #game {
   touch-action: none;
 }
@@ -1877,6 +1896,12 @@ body.touch-mode .hud-br {
     padding: 0 15px;
     font-size: 14px;
   }
+  .touch .t-pro {
+    bottom: calc(244px + env(safe-area-inset-bottom));
+    height: 38px;
+    padding: 0 15px;
+    font-size: 14px;
+  }
   .touch .t-menu {
     top: calc(10px + env(safe-area-inset-top));
     height: 34px;
@@ -1938,6 +1963,10 @@ body.touch-mode .hud-br {
   }
   .touch .t-cruise {
     bottom: calc(108px + env(safe-area-inset-bottom));
+    height: 36px;
+  }
+  .touch .t-pro {
+    bottom: calc(152px + env(safe-area-inset-bottom));
     height: 36px;
   }
 }

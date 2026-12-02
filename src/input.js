@@ -12,6 +12,7 @@ const ACTIONS = {
   KeyC: 'camera',
   KeyM: 'music',
   KeyT: 'cruise',
+  KeyP: 'pro',
   KeyH: 'hud',
   Escape: 'pause',
   KeyP: 'pause',
@@ -49,8 +50,8 @@ export class Input {
         b.classList.toggle('down', on);
         if (name === 'menu') {
           if (on) this.queue.add('pause');
-        } else if (name === 'cruise') {
-          if (on) this.queue.add('cruise');
+        } else if (name === 'cruise' || name === 'pro') {
+          if (on) this.queue.add(name);
         } else this.touch[name] = on;
       };
       b.addEventListener('pointerdown', (e) => {
