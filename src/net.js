@@ -4,7 +4,7 @@
 //
 // For local testing, ?net=local swaps WebRTC for a BroadcastChannel between tabs.
 
-import { ICE_SERVERS } from './netconfig.js';
+import { ICE_SERVERS } from './netconfig.js?v=biome-fix-1';
 
 export const PROTOCOL = 3;
 const PREFIX = 'minidrift-v1-';

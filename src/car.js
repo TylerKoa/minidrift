@@ -6,9 +6,9 @@
 // travel, so steering into the corner deepens the angle and steering out of it straightens up.
 
 import * as THREE from 'three';
-import { ROAD } from './config.js?v=biome-trim-1';
-import { clamp, approach, damp, wrapAngle } from './noise.js';
-import { buildCarModel, DEFAULT_LOOK } from './carmodels.js?v=camber-1';
+import { ROAD } from './config.js?v=biome-fix-1';
+import { clamp, approach, damp, wrapAngle } from './noise.js?v=biome-fix-1';
+import { buildCarModel, DEFAULT_LOOK } from './carmodels.js?v=biome-fix-1';
 
 export const CAR = {
   wheelBase: 1.08,

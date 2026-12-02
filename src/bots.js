@@ -2,7 +2,7 @@
 // a racing line, brake for the bends ahead, dodge other cars and traffic, aim for boost pads
 // and ramps, do tricks off jumps, and fire a turbo out of long corners (better bots, more often).
 
-import { clamp, wrapAngle, mulberry32 } from './noise.js';
+import { clamp, wrapAngle, mulberry32 } from './noise.js?v=biome-fix-1';
 
 const _p = {};
 

@@ -2,7 +2,7 @@
 // meters. Positions along a track ("at") are meters from the start line in racing direction.
 // Lateral offsets ("lat") are + to the left of the racing direction.
 
-import { makeSimplex } from './noise.js';
+import { makeSimplex } from './noise.js?v=biome-fix-1';
 
 // Polygon with rounded corners -> dense point list (straights + quadratic arcs).
 function rounded(verts, radius, spacing = 14) {

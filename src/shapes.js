@@ -2,7 +2,7 @@
 // Faces are wound outward from a reference point, so any convex shape comes out right.
 
 import * as THREE from 'three';
-import { MeshBuilder } from './meshbuilder.js';
+import { MeshBuilder } from './meshbuilder.js?v=biome-fix-1';
 
 const _c = new THREE.Color();
 

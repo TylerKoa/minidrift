@@ -4,11 +4,11 @@
 // car, camera and effects don't care which world they're in.
 
 import * as THREE from 'three';
-import { Track } from './track.js';
-import { Shapes, color } from './shapes.js';
-import { Batcher, propMatrix, biomeColorFn } from './props.js?v=breakables-f1-1';
-import { BIOMES } from './config.js?v=biome-trim-1';
-import { mulberry32, hashInts, clamp, smoothstep, makeSimplex, lerp } from './noise.js';
+import { Track } from './track.js?v=biome-fix-1';
+import { Shapes, color } from './shapes.js?v=biome-fix-1';
+import { Batcher, propMatrix, biomeColorFn } from './props.js?v=biome-fix-1';
+import { BIOMES } from './config.js?v=biome-fix-1';
+import { mulberry32, hashInts, clamp, smoothstep, makeSimplex, lerp } from './noise.js?v=biome-fix-1';
 
 const LIFT = 0.07;
 const CELL = 8;

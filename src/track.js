@@ -2,7 +2,7 @@
 // Speaks the same language as the endless Road (query, pointAt, curvatureAhead, x/z/h/k arrays)
 // so the car, camera and autopilot work on it unchanged. Lookups use a grid of segments.
 
-import { clamp, wrapAngle } from './noise.js';
+import { clamp, wrapAngle } from './noise.js?v=biome-fix-1';
 
 const STEP = 2;
 const CELL = 12;

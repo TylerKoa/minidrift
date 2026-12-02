@@ -1,10 +1,10 @@
 // DOM side: title, HUD, pause menu, toasts and popups.
 
-import { PAINTS, VIBES, BIOMES } from './config.js?v=biome-trim-1';
-import { tierFor } from './score.js?v=screws-1';
-import { unlockId, unlockCost, isUnlocked, draftUnlockCost } from './unlocks.js?v=free-vibe-weather-1';
-import { WEATHERS } from './weather.js';
-import { SMOKES } from './effects.js';
+import { PAINTS, VIBES, BIOMES } from './config.js?v=biome-fix-1';
+import { tierFor } from './score.js?v=biome-fix-1';
+import { unlockId, unlockCost, isUnlocked, draftUnlockCost } from './unlocks.js?v=biome-fix-1';
+import { WEATHERS } from './weather.js?v=biome-fix-1';
+import { SMOKES } from './effects.js?v=biome-fix-1';
 
 export const GLOWS = [
   { key: 'off', name: 'no underglow' },
@@ -16,9 +16,9 @@ export const GLOWS = [
   { key: '#ffa63d', name: 'orange' },
 ];
 
-import { TRACKS, DIFFICULTIES } from './tracks.js';
-import { BODIES, KITS, WINGS, PIPES, CAMBERS } from './carmodels.js?v=camber-1';
-import { ordinal, fmtTime } from './race.js';
+import { TRACKS, DIFFICULTIES } from './tracks.js?v=biome-fix-1';
+import { BODIES, KITS, WINGS, PIPES, CAMBERS } from './carmodels.js?v=biome-fix-1';
+import { ordinal, fmtTime } from './race.js?v=biome-fix-1';
 
 const TRACK_ICONS = {
   woods: 'linear-gradient(135deg, #5B9446 0 55%, #A07A52 55% 100%)',

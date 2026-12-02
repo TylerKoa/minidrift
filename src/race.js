@@ -1,8 +1,8 @@
 // Race rules: grid, countdown (with a rocket start), lap counting along the loop, positions,
 // respawns, wrong-way warnings, rubber-banding the bots, and the finish.
 
-import { BotDriver } from './bots.js';
-import { clamp } from './noise.js';
+import { BotDriver } from './bots.js?v=biome-fix-1';
+import { clamp } from './noise.js?v=biome-fix-1';
 
 const COUNT = 3.6; // seconds of countdown
 const HOLD = { throttle: 0, brake: 0, steer: 0, handbrake: false };

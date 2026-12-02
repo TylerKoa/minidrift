@@ -2,14 +2,14 @@
 // knockable cones, spinning windmills and the water plane.
 
 import * as THREE from 'three';
-import { ROAD, TERRAIN, BIOMES } from './config.js?v=biome-trim-1';
-import { Road } from './road.js?v=screws-1';
+import { ROAD, TERRAIN, BIOMES } from './config.js?v=biome-fix-1';
+import { Road } from './road.js?v=biome-fix-1';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Terrain } from './terrain.js';
-import { MeshBuilder } from './meshbuilder.js';
-import { Shapes } from './shapes.js';
-import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js?v=breakables-f1-1';
-import { mulberry32, hashInts, clamp } from './noise.js';
+import { Terrain } from './terrain.js?v=biome-fix-1';
+import { MeshBuilder } from './meshbuilder.js?v=biome-fix-1';
+import { Shapes } from './shapes.js?v=biome-fix-1';
+import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js?v=biome-fix-1';
+import { mulberry32, hashInts, clamp } from './noise.js?v=biome-fix-1';
 
 const CELL = 8;
 
@@ -407,7 +407,7 @@ export class World {
       asphalt.quad(aC, aR, bC, bR, shade);
       // gravel shoulders
       terrain.biomeAt(road.x[i], road.z[i], bi);
-      dirt.set(BIOMES[bi.a].dirt).lerp(new THREE.Color(BIOMES[bi.b].dirt), bi.w).multiplyScalar(0.92);
+      dirt.set(BIOMES[bi.a % BIOMES.length].dirt).lerp(new THREE.Color(BIOMES[bi.b % BIOMES.length].dirt), bi.w).multiplyScalar(0.92);
       const sLo = P(i, hw + sh, 0.015), sLi = P(i, hw, lift * 0.85);
       const tLo = P(j, hw + sh, 0.015), tLi = P(j, hw, lift * 0.85);
       asphalt.quad(sLi, sLo, tLi, tLo, dirt);

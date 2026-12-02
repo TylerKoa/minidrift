@@ -1,8 +1,8 @@
 // Gradient sky dome with sun/moon + stars, the light rig, fog, environment map and clouds.
 
 import * as THREE from 'three';
-import { SKY_KEYS } from './config.js?v=biome-trim-1';
-import { lerp } from './noise.js';
+import { SKY_KEYS } from './config.js?v=biome-fix-1';
+import { lerp } from './noise.js?v=biome-fix-1';
 
 const VERT = /* glsl */ `
 varying vec3 vDir;
