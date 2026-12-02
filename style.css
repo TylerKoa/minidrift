@@ -547,7 +547,7 @@ input[type='range']::-moz-range-thumb {
 .drift {
   position: absolute;
   left: 50%;
-  bottom: 120px;
+  bottom: 190px;
   transform: translateX(-50%) scale(0.6);
   display: flex;
   flex-direction: column;
@@ -1857,7 +1857,7 @@ body.touch-mode .hud-br {
     display: none;
   }
   .drift {
-    bottom: calc(206px + env(safe-area-inset-bottom));
+    bottom: calc(252px + env(safe-area-inset-bottom));
   }
   body.touch-mode .hud-br {
     right: calc(10px + env(safe-area-inset-right));
@@ -1955,7 +1955,7 @@ body.touch-mode .hud-br {
     height: 92px;
   }
   .drift {
-    bottom: calc(118px + env(safe-area-inset-bottom));
+    bottom: calc(150px + env(safe-area-inset-bottom));
   }
   .touch .t-cruise {
     bottom: calc(108px + env(safe-area-inset-bottom));

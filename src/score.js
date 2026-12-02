@@ -1,7 +1,7 @@
 // Drift chains: points build while sliding, the multiplier grows with drift time, and a chain
 // banks after a short calm. Leaving the road or bonking something drops the chain.
 
-import { DRIFT_TIERS, ROAD } from './config.js?v=biomes-achievements-1';
+import { DRIFT_TIERS, ROAD } from './config.js?v=biome-trim-1';
 
 export function tierFor(points) {
   let w = DRIFT_TIERS[0];
@@ -17,6 +17,7 @@ export class DriftScore {
     this.mult = 1;
     this.driftTime = 0;
     this.idle = 0;
+    this.offroadT = 0;
     this.active = false;
     this.angle = 0;
     this.km = 0;
@@ -33,11 +34,20 @@ export class DriftScore {
     const offroad = roadDist > ROAD.halfWidth + 1.2;
     this.angle = Math.abs(car.driftAngle);
 
-    if (this.active && (offroad || opts.crash)) {
-      ev.push({ type: 'fail', points: Math.floor(this.chain), reason: opts.crash ? 'bonk' : 'off road' });
+    if (this.active && opts.crash) {
+      ev.push({ type: 'fail', points: Math.floor(this.chain), reason: 'bonk' });
       this._reset();
       return ev;
     }
+    // off-road grace: brief excursions don't kill the chain, sustained off-road does
+    if (this.active && offroad) {
+      this.offroadT += dt;
+      if (this.offroadT > 1.6) {
+        ev.push({ type: 'fail', points: Math.floor(this.chain), reason: 'off road' });
+        this._reset();
+        return ev;
+      }
+    } else this.offroadT = 0;
 
     if (sliding && !offroad) {
       if (!this.active) {
@@ -57,7 +67,7 @@ export class DriftScore {
       this.chain += dt * car.speed * ang * 22 * this.mult;
     } else if (this.active) {
       this.idle += dt;
-      if (this.idle > 1.8) {
+      if (this.idle > 1.0) {
         const pts = Math.floor(this.chain);
         if (pts >= 50) {
           this.total += pts;
@@ -104,9 +114,10 @@ export class DriftScore {
     this.mult = 1;
     this.driftTime = 0;
     this.idle = 0;
+    this.offroadT = 0;
   }
 
   get idleFrac() {
-    return this.active ? Math.min(1, this.idle / 1.8) : 0;
+    return this.active ? Math.min(1, this.idle / 1.0) : 0;
   }
 }

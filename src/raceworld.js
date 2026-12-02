@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { Track } from './track.js';
 import { Shapes, color } from './shapes.js';
 import { Batcher, propMatrix, biomeColorFn } from './props.js?v=breakables-f1-1';
-import { BIOMES } from './config.js?v=biomes-achievements-1';
+import { BIOMES } from './config.js?v=biome-trim-1';
 import { mulberry32, hashInts, clamp, smoothstep, makeSimplex, lerp } from './noise.js';
 
 const LIFT = 0.07;

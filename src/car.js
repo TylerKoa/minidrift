@@ -6,7 +6,7 @@
 // travel, so steering into the corner deepens the angle and steering out of it straightens up.
 
 import * as THREE from 'three';
-import { ROAD } from './config.js?v=biomes-achievements-1';
+import { ROAD } from './config.js?v=biome-trim-1';
 import { clamp, approach, damp, wrapAngle } from './noise.js';
 import { buildCarModel, DEFAULT_LOOK } from './carmodels.js?v=camber-1';
 
@@ -26,7 +26,7 @@ export const CAR = {
   gripHandbrake: 0.7,
   driftAngle: 0.68, // drift angle (rad) at full steer, off throttle
   driftThrottleAngle: 0.22, // extra angle with full throttle
-  driftAngleRate: 3.0, // how fast the nose swings toward the target angle
+  driftAngleRate: 3.8, // how fast the nose swings toward the target angle
   driftKeep: 0.5, // share of lost sideways speed turned back into forward speed
   // drift turbo: hold a drift to charge it, let go to fire it
   chargeLevels: [0.55, 1.35, 2.4], // seconds of good drifting for blue / orange / purple
@@ -545,7 +545,7 @@ export class Car {
         this.charge = 0;
       } else if (Math.abs(driftAngle) < 0.1 && !inp.handbrake) {
         this.calm += dt;
-        if (this.calm > 0.45) this.drifting = false;
+        if (this.calm > 0.25) this.drifting = false;
       } else this.calm = 0;
     }
     // drift turbo (race mode only): builds while sliding at a decent angle, fires when the drift ends

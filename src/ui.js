@@ -1,6 +1,6 @@
 // DOM side: title, HUD, pause menu, toasts and popups.
 
-import { PAINTS, VIBES, BIOMES } from './config.js?v=biomes-achievements-1';
+import { PAINTS, VIBES, BIOMES } from './config.js?v=biome-trim-1';
 import { tierFor } from './score.js?v=screws-1';
 import { unlockId, unlockCost, isUnlocked, draftUnlockCost } from './unlocks.js?v=free-vibe-weather-1';
 import { WEATHERS } from './weather.js';

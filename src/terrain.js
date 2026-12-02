@@ -3,7 +3,7 @@
 // mountains rise far to the sides, so the road always has a clean flat bed.
 
 import * as THREE from 'three';
-import { ROAD, TERRAIN, BIOMES, BIOME_LENGTH } from './config.js?v=biomes-achievements-1';
+import { ROAD, TERRAIN, BIOMES, BIOME_LENGTH } from './config.js?v=biome-trim-1';
 import { makeSimplex, smoothstep, clamp, hashInts } from './noise.js';
 import { MeshBuilder } from './meshbuilder.js';
 
