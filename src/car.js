@@ -76,11 +76,14 @@ vec3 hsv(vec3 c) {
   return c.z * mix(vec3(1.0), clamp(p - 1.0, 0.0, 1.0), c.y);
 }
 void main() {
-  vec2 q = abs(vP) - uHalf;
-  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0);
-  float glow = exp(-max(d, 0.0) * 4.2) * (d < 0.0 ? mix(0.5, 1.0, smoothstep(-0.4, 0.0, d)) : 1.0);
+  vec2 ep = vec2(vP.x / (uHalf.x * 1.75), vP.y / (uHalf.y * 1.6));
+  float r = length(ep);
+  float core = exp(-r * r * 2.15);
+  float halo = exp(-r * r * 0.85) * 0.42;
+  float bodyShade = mix(0.68, 1.0, smoothstep(0.18, 0.78, r));
+  float glow = (core + halo) * bodyShade * smoothstep(1.55, 0.25, r);
   vec2 e = uPlane - abs(vP);
-  glow *= smoothstep(0.0, 0.45, min(e.x, e.y));
+  glow *= smoothstep(0.0, 0.85, min(e.x, e.y));
   vec3 col = uColor;
   if (uRainbow > 0.5) col = hsv(vec3(fract(atan(vP.x, vP.y) / 6.2831853 + uTime * 0.22), 0.8, 1.0));
   gl_FragColor = vec4(col * glow * uIntensity, 1.0);
@@ -119,7 +122,7 @@ export class Car {
     // headlights (intensity 0 by day; never removed so shaders don't recompile)
     this.headlight = null;
     if (opts.lights !== false) {
-      this.headlight = new THREE.SpotLight('#FFE9C4', 0, 42, 0.7, 0.6, 1.1);
+      this.headlight = new THREE.SpotLight('#FFE9C4', 0, 34, 0.58, 0.85, 1.35);
       this.headlight.position.set(0, 0.45, 0.9);
       this.headlight.target.position.set(0, -0.6, 12);
       this.root.add(this.headlight, this.headlight.target);
@@ -267,14 +270,14 @@ export class Car {
     this.wheelBase = Math.max(0.8, this.frontZ - this.rearZ);
     if (this.headlight) this.headlight.position.set(0, Math.min(0.55, this.height * 0.5), this.noseZ - 0.05);
     if (this.glow) {
-      const W = this.width + 1.8;
-      const L = this.length + 1.8;
+      const W = this.width + 2.6;
+      const L = this.length + 2.6;
       this.glow.scale.set(W, 1, L);
       this.glow.position.set(0, 0.04, (bb.max.z + bb.min.z) / 2);
       // the plane geometry is 1x1 and scaled; the shader gets meters via uScale
       const u = this.glowMat.uniforms;
       u.uScale.value.set(W, L);
-      u.uHalf.value.set(this.width * 0.42, this.length * 0.42);
+      u.uHalf.value.set(this.width * 0.5, this.length * 0.5);
       u.uPlane.value.set(W / 2, L / 2);
     }
   }
@@ -335,21 +338,28 @@ export class Car {
         const c = m.clone();
         const name = (m.name || '').replace(/\.\d+$/, '');
         if (name === 'Paint') {
-          c.roughness = 0.32;
-          c.metalness = 0.12;
+          c.roughness = 0.58;
+          c.metalness = 0.03;
           addSnow(c);
           this.mats.paint.push(c);
         } else if (name === 'HeadLight') {
           c.emissive = new THREE.Color('#FFF1D2');
-          c.emissiveIntensity = 0.6;
+          c.emissiveIntensity = 0.35;
+          if ('roughness' in c) c.roughness = 0.55;
+          if ('metalness' in c) c.metalness = 0.02;
           this.mats.head.push(c);
         } else if (name === 'TailLight') {
           c.emissive = new THREE.Color('#FF2A3A');
-          c.emissiveIntensity = 0.6;
+          c.emissiveIntensity = 0.35;
+          if ('roughness' in c) c.roughness = 0.55;
+          if ('metalness' in c) c.metalness = 0.02;
           this.mats.tail.push(c);
         } else if (name === 'Glass') {
-          c.roughness = 0.12;
-          c.metalness = 0.3;
+          c.roughness = 0.38;
+          c.metalness = 0.05;
+        } else {
+          if ('roughness' in c) c.roughness = Math.max(c.roughness ?? 0.7, 0.72);
+          if ('metalness' in c) c.metalness = Math.min(c.metalness ?? 0, 0.08);
         }
         matCache.set(m, c);
         this._claimed.push(c);
@@ -406,7 +416,7 @@ export class Car {
   }
 
   _fallbackModel() {
-    const paint = new THREE.MeshStandardMaterial({ color: '#F2B33D', roughness: 0.35, flatShading: true });
+    const paint = new THREE.MeshStandardMaterial({ color: '#F2B33D', roughness: 0.58, metalness: 0.03, flatShading: true });
     this.mats.paint.push(paint);
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.38, 1.95), paint);
     body.position.y = 0.42;
@@ -834,9 +844,9 @@ export class Car {
 
     // lights
     const brake = this.braking ? 1 : 0;
-    for (const m of this.mats.tail) m.emissiveIntensity = damp(m.emissiveIntensity, 0.5 + night * 1.2 + brake * 2.5, 16, dt);
-    for (const m of this.mats.head) m.emissiveIntensity = 0.18 + night * 3.2;
-    if (this.headlight) this.headlight.intensity = night * 70;
+    for (const m of this.mats.tail) m.emissiveIntensity = damp(m.emissiveIntensity, 0.35 + night * 0.75 + brake * 1.7, 16, dt);
+    for (const m of this.mats.head) m.emissiveIntensity = 0.12 + night * 1.55;
+    if (this.headlight) this.headlight.intensity = night * 34;
 
     // exhaust flames while boosting
     const want = this.boost > 0 ? 0.55 + 0.75 * Math.min(1, this.boost / Math.max(0.3, this.boostMax * 0.5)) : 0;
@@ -853,7 +863,7 @@ export class Car {
     if (this.glow.visible) {
       const u = this.glowMat.uniforms;
       u.uTime.value += dt;
-      u.uIntensity.value = 0.55 + night * 1.3;
+      u.uIntensity.value = 0.38 + night * 0.82;
     }
   }
 

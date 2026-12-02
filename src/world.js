@@ -57,11 +57,11 @@ export class World {
 
     this.mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
     this.roadMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, flatShading: true, roughness: 0.85, metalness: 0,
+      vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
     });
     this.lineMat = new THREE.MeshStandardMaterial({
-      vertexColors: true, flatShading: true, roughness: 0.7, metalness: 0,
+      vertexColors: true, flatShading: true, roughness: 0.78, metalness: 0,
       polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4,
     });
 
@@ -104,7 +104,7 @@ export class World {
 
     // water
     const wg = new THREE.PlaneGeometry(2600, 2600, 1, 1).rotateX(-Math.PI / 2);
-    this.waterMat = new THREE.MeshStandardMaterial({ color: '#62C4D8', roughness: 0.3, metalness: 0.05, flatShading: true });
+    this.waterMat = new THREE.MeshStandardMaterial({ color: '#62C4D8', roughness: 0.45, metalness: 0.02, flatShading: true });
     this.water = new THREE.Mesh(wg, this.waterMat);
     this.water.position.y = TERRAIN.waterLevel;
     this.water.receiveShadow = true;
@@ -574,9 +574,9 @@ export class World {
 
   // Weather hooks: wet = shiny dark asphalt, cover = snow on the ground.
   setWeather(wet, cover) {
-    this.roadMat.roughness = 0.85 - 0.32 * wet;
+    this.roadMat.roughness = 0.92 - 0.18 * wet;
     this.roadMat.color.setScalar(1 - 0.32 * wet);
-    this.lineMat.roughness = 0.7 - 0.4 * wet;
+    this.lineMat.roughness = 0.78 - 0.22 * wet;
     this.snowU.value = cover;
     // snowy asphalt isn't shiny
     this.roadMat.roughness = Math.max(this.roadMat.roughness, 0.5 + 0.4 * cover);

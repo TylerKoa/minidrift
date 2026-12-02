@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
-import { World } from './world.js?v=garage-draft-1';
+import { World } from './world.js?v=night-glow-1';
 import { RaceWorld } from './raceworld.js';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
@@ -12,7 +12,7 @@ import { seatChange, resumeRace } from './seats.js';
 import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=camber-1';
 import { cleanCode } from './net.js';
 import { PropLibrary } from './props.js';
-import { Car, BOOST_COLORS, carSnow } from './car.js?v=camber-1';
+import { Car, BOOST_COLORS, carSnow } from './car.js?v=night-glow-1';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
 import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
@@ -27,7 +27,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.6.1';
+const GAME_VERSION = 'v1.6.2';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
