@@ -28,14 +28,6 @@ export const UNLOCK_COSTS = {
   'smoke:sakura': 12,
   'smoke:sparkle': 10,
   'smoke:hearts': 12,
-  'vibe:morning': 4,
-  'vibe:sunny': 4,
-  'vibe:dusk': 6,
-  'vibe:night': 8,
-  'weather:rain': 5,
-  'weather:storm': 8,
-  'weather:snow': 7,
-  'weather:fog': 5,
 };
 
 export const unlockId = (kind, key) => `${kind}:${key}`;

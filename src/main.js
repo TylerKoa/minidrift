@@ -19,15 +19,15 @@ import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js?v=mobile-ui-1';
 import { DriftScore, tierFor } from './score.js?v=screws-1';
-import { UI } from './ui.js?v=pro-cruise-1';
-import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=garage-draft-1';
+import { UI } from './ui.js?v=free-vibe-weather-1';
+import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=free-vibe-weather-1';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
 import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.6.0';
+const GAME_VERSION = 'v1.6.1';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';

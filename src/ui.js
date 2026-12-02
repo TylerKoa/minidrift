@@ -2,7 +2,7 @@
 
 import { PAINTS, VIBES } from './config.js';
 import { tierFor } from './score.js?v=screws-1';
-import { unlockId, unlockCost, isUnlocked, draftUnlockCost } from './unlocks.js?v=garage-draft-1';
+import { unlockId, unlockCost, isUnlocked, draftUnlockCost } from './unlocks.js?v=free-vibe-weather-1';
 import { WEATHERS } from './weather.js';
 import { SMOKES } from './effects.js';
 
