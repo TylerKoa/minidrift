@@ -39,6 +39,7 @@ export class UI {
       pause: $('#pause'),
       biome: $('#biome-chip'),
       dist: $('#dist'),
+      coins: $('#coins'),
       cruise: $('#cruise-chip'),
       score: $('#score'),
       best: $('#best'),
@@ -205,7 +206,6 @@ export class UI {
       lap: $('#race-lap'),
       time: $('#race-time'),
       bestLap: $('#race-bestlap'),
-      coins: $('#race-coins'),
       place: $('#place'),
       placeOf: $('#place-of'),
       placeCard: $('#place-card'),
@@ -409,7 +409,6 @@ export class UI {
     set('rlap', e.lap, `lap ${Math.max(1, Math.min(d.lap, d.laps))}/${d.laps}`);
     set('rtime', e.time, fmtTime(d.time));
     set('rbest', e.bestLap, `best lap ${isFinite(d.bestLap) ? fmtTime(d.bestLap) : '--'}`);
-    set('rcoins', e.coins, `coins ${d.coins || 0}/${d.coinTotal || 0}`);
     const pl = ordinal(d.place);
     if (L.rplace !== pl) {
       e.place.textContent = pl;
@@ -508,6 +507,7 @@ export class UI {
     set('score', e.score, fmt(d.score));
     set('best', e.best, fmt(d.best));
     set('dist', e.dist, `${d.km.toFixed(1)} km`);
+    set('coins', e.coins, `coins ${d.coins || 0}`);
     set('biome', e.biome, d.biome);
     set('weather', e.weather, d.weather);
     set('spd', e.spd, String(Math.round(d.speed)));

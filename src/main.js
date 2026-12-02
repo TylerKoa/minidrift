@@ -155,7 +155,6 @@ let carTemplate = null; // untouched copy of the car model, cloned for rivals
 const botCars = [];
 let race = null;
 let raceCars = [];
-let raceCoins = 0;
 let resultsAt = 0;
 let resultsShown = false;
 let resultsRefresh = 0;
@@ -867,6 +866,7 @@ async function newRoad() {
   skids.clear();
   tracks.clear();
   score.km = 0;
+  score.coins = 0;
   score._reset();
   const seed = (Math.random() * 1e9) >>> 0;
   const idx = makeWorld(seed);
@@ -969,8 +969,6 @@ async function startRace(trackKey, cfg = null, joining = false) {
     sparks.clear();
   }
 
-  raceCoins = 0;
-  world.resetCoins();
   onlineRace = !!cfg;
   ui.setOnlineRace(onlineRace, online.isHost);
   if (cfg) {
@@ -1099,6 +1097,7 @@ async function quitToMenu() {
     ui.hideLoading();
   }
   score.km = 0;
+  score.coins = 0;
   score._reset();
   state = 'title';
   weather.setMode(settings.weather, biomeKey());
@@ -1579,7 +1578,6 @@ function stepRace(dt) {
   const cars = R.map((r) => r.car);
   const fixed = R.map((r) => r.puppet || !!r.gone);
   const me = R.indexOf(race.player);
-  const coinsBefore = raceCoins;
   acc += dt;
   let n = 0;
   while (acc >= STEP && n < 12) {
@@ -1589,7 +1587,6 @@ function stepRace(dt) {
       const hit = world.collideCar(cars[k]);
       if (R[k].isPlayer) impact = Math.max(impact, hit);
       world.checkPads(cars[k]);
-      if (R[k].isPlayer) raceCoins += world.checkCoins(cars[k]);
     }
     world.collideCars(cars, carHits, fixed);
     impact = Math.max(impact, carHits[me] * 0.6);
@@ -1597,7 +1594,6 @@ function stepRace(dt) {
     n++;
   }
   if (n >= 12) acc = 0;
-  if (raceCoins > coinsBefore) audio.tok();
   race.update(dt);
   world.update(dt, car.x, car.z, car.q.index ?? 0, 2);
   return impact;
@@ -1625,6 +1621,7 @@ function loop(now) {
 
   let impact = 0;
   let cones = 0;
+  let coins = 0;
   if (simulating && race) {
     impact = stepRace(dt);
     updateEffects(dt);
@@ -1636,6 +1633,7 @@ function loop(now) {
       car.step(STEP, inp, world);
       impact = Math.max(impact, world.collideCar(car));
       cones += world.hitCones(car);
+      coins += world.checkCoins(car);
       acc -= STEP;
       n++;
     }
@@ -1661,6 +1659,7 @@ function loop(now) {
       shake = Math.min(0.35, shake + impact * 0.03);
     }
     for (let i = 0; i < cones; i++) audio.tok();
+    if (coins) audio.tok();
   }
   carEvents();
   if (state === 'play' && race) {
@@ -1674,8 +1673,6 @@ function loop(now) {
       bestLap: p.bestLap,
       place: p.place,
       count: race.racers.length,
-      coins: raceCoins,
-      coinTotal: world.coins.length,
       standings: race.standings(),
     });
     ui.turbo(car.drifting ? car.chargeLevel : 0, car.boost > 0);
@@ -1685,7 +1682,7 @@ function loop(now) {
     });
   } else if (state === 'play') {
     ui.turbo(car.drifting ? car.chargeLevel : 0, car.boost > 0);
-    const ev = score.update(dt, car, { crash: impact > 4.5, cones });
+    const ev = score.update(dt, car, { crash: impact > 4.5, cones, coins });
     for (const e of ev) {
       if (e.type === 'bank') {
         const lvl = Math.max(1, DRIFT_LEVEL(e.points));
@@ -1702,6 +1699,8 @@ function loop(now) {
         audio.combo(e.mult);
       } else if (e.type === 'cone') {
         ui.popup('cone', `+${e.points}`, 'small');
+      } else if (e.type === 'coin') {
+        ui.popup('coin', `+${e.points}`, 'small');
       }
     }
 
@@ -1722,6 +1721,7 @@ function loop(now) {
       score: score.total,
       best: score.best,
       km: score.km,
+      coins: score.coins,
       speed: car.speed * 3.6,
       biome: BIOMES[biomeShown].name,
       weather: settings.weather === 'auto' ? `auto: ${weather.type}` : weather.type,

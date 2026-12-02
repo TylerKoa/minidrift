@@ -77,9 +77,15 @@ export class World {
     this.grid = new Map();
     this.windmills = [];
     this.cones = [];
+    this.coins = [];
 
     // shared dynamic geometries
     this.coneGeo = lib.has('Cone') ? lib.geometry('Cone') : null;
+    this.coinGeo = new THREE.CylinderGeometry(0.5, 0.5, 0.12, 18).rotateX(Math.PI / 2);
+    this.coinMat = new THREE.MeshStandardMaterial({
+      color: '#FFC83D', emissive: '#8A5A00', emissiveIntensity: 0.3,
+      metalness: 0.65, roughness: 0.24, flatShading: true,
+    });
     this.bladeGeo = lib.has('Windmill_Blades') ? lib.geometry('Windmill_Blades') : null;
     this.bladeOffset = new THREE.Vector3(0, 5.2, 0.9);
     const wb = lib.props.Windmill_Blades;
@@ -239,6 +245,42 @@ export class World {
       touched.add(cone.mesh);
     }
     for (const mesh of touched) mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // ---- coins ----------------------------------------------------------------------------
+
+  _placeCoin(coin) {
+    const m = this._m || (this._m = new THREE.Matrix4());
+    const e = this._e || (this._e = new THREE.Euler());
+    const qq = this._qq || (this._qq = new THREE.Quaternion());
+    const v = this._v || (this._v = new THREE.Vector3());
+    const sv = this._sv || (this._sv = new THREE.Vector3());
+    const bob = Math.sin(this.time * 3.4 + coin.phase) * 0.07;
+    qq.setFromEuler(e.set(0, coin.h + this.time * 3.1 + coin.phase, 0));
+    const s = coin.taken ? 0 : 1;
+    m.compose(v.set(coin.x, coin.y + bob, coin.z), qq, sv.set(s, s, s));
+    coin.mesh.setMatrixAt(coin.index, m);
+    coin.mesh.instanceMatrix.needsUpdate = true;
+  }
+
+  // returns number of coins collected this step
+  checkCoins(car) {
+    let got = 0;
+    for (const coin of this.coins) {
+      if (coin.taken) continue;
+      const dx = coin.x - car.x;
+      const dz = coin.z - car.z;
+      if (dx * dx + dz * dz > 1.45 * 1.45) continue;
+      if (Math.abs(car.y - (coin.y - 0.85)) > 1.9) continue;
+      coin.taken = true;
+      this._placeCoin(coin);
+      got++;
+    }
+    return got;
+  }
+
+  _updateCoins() {
+    for (const coin of this.coins) if (!coin.taken) this._placeCoin(coin);
   }
 
   // ---- road chunks ----------------------------------------------------------------------
@@ -407,13 +449,34 @@ export class World {
       group.add(im);
     }
 
+    // coins: gold discs in lines on straights and arcs through curves
+    const coins = [];
+    const coinDefs = road.coins.filter((c) => c.i >= i0 && c.i < i1);
+    if (coinDefs.length) {
+      const im = new THREE.InstancedMesh(this.coinGeo, this.coinMat, coinDefs.length);
+      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      im.castShadow = true;
+      im.frustumCulled = false;
+      coinDefs.forEach((c, k) => {
+        const p = road.pointAt(c.i, {});
+        const x = p.x + Math.cos(p.h) * c.lat;
+        const z = p.z - Math.sin(p.h) * c.lat;
+        const y = terrain.hLow(x, z) + lift + 0.85;
+        const coin = { x, y, z, h: p.h, phase: (k % 12) * 0.37, taken: false, mesh: im, index: k };
+        coins.push(coin);
+        this.coins.push(coin);
+        this._placeCoin(coin);
+      });
+      group.add(im);
+    }
+
     this.scene.add(group);
-    return { group, owner, cones };
+    return { group, owner, cones, coins };
   }
 
   _disposeGroup(group) {
     group.traverse((o) => {
-      if (o.isMesh && o.geometry !== this.coneGeo && o.geometry !== this.bladeGeo) o.geometry.dispose();
+      if (o.isMesh && o.geometry !== this.coneGeo && o.geometry !== this.bladeGeo && o.geometry !== this.coinGeo) o.geometry.dispose();
       if (o.isInstancedMesh) o.dispose();
     });
     group.removeFromParent();
@@ -484,11 +547,13 @@ export class World {
     this.grid.clear();
     this.windmills.length = 0;
     this.cones.length = 0;
+    this.coins.length = 0;
     this.water.geometry.dispose();
     this.water.removeFromParent();
     if (this.coneGeo) this.coneGeo.dispose();
     if (this.bladeGeo) this.bladeGeo.dispose();
-    for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat]) m.dispose();
+    this.coinGeo.dispose();
+    for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat, this.coinMat]) m.dispose();
   }
 
   // Stream everything around (x, z). budget = how many chunk builds this frame.
@@ -557,6 +622,7 @@ export class World {
       if (c < ri - 5 || c > ri + 8) {
         this._removeColliders(rc.owner);
         for (const cone of rc.cones) this.cones.splice(this.cones.indexOf(cone), 1);
+        for (const coin of rc.coins || []) this.coins.splice(this.coins.indexOf(coin), 1);
         this._disposeGroup(rc.group);
         this.roadChunks.delete(c);
       }
@@ -568,5 +634,6 @@ export class World {
 
     for (const m of this.windmills) m.blades.rotation.z += m.speed * dt;
     this._updateCones(dt);
+    this._updateCoins();
   }
 }

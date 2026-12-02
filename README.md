@@ -17,7 +17,7 @@ A tiny, chill low-poly drifting game that runs in your browser. Cruise an endles
 - Five AI rivals on easy, normal or hard. They brake for bends, dodge traffic, use boost pads, trick off jumps and fire their own turbos
 - Drift turbo: hold a drift to charge it (blue, then orange, then purple sparks); it fires when you straighten out
 - Jumps and tricks on the race tracks: tap the drift button off a ramp to flip, roll or spin, and you get a boost when you land
-- Boost pads, gold coins in lines and curve arcs to collect, a 3-2-1 countdown with a rocket start (hit the gas on the last light), lap times and your best time per track
+- Boost pads, a 3-2-1 countdown with a rocket start (hit the gas on the last light), lap times and your best time per track
 
 ### Online
 
@@ -34,7 +34,7 @@ A tiny, chill low-poly drifting game that runs in your browser. Cruise an endles
 
 - An endless road with sweepers and tight hairpins (no jumps, it's a chill drive), and a new road every time. Drifting here is smooth: no hop, no turbo
 - Five areas that blend into each other: Clover Meadow, Sakura Hills, Maple Ridge, Frosty Pass, Lavender Coast
-- Drift chains with a multiplier, and cones to knock over
+- Drift chains with a multiplier, cones to knock over, and gold coins in lines and curve arcs to collect
 - Weather: clear, rain, storm, snow (it sticks, and your wheels leave tracks), fog, or auto
 - Times of day, three camera modes, tilt-shift miniature look, a generative lofi radio
 - Keyboard, gamepad and touch controls
