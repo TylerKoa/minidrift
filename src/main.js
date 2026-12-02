@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
-import { World } from './world.js?v=screws-1';
+import { World } from './world.js?v=screw-glow-1';
 import { RaceWorld } from './raceworld.js';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';

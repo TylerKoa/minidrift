@@ -90,6 +90,16 @@ export class World {
       color: '#9A8F84', emissive: '#2A2118', emissiveIntensity: 0.16,
       metalness: 0.78, roughness: 0.52, flatShading: true,
     });
+    const glowParts = [new THREE.CircleGeometry(0.15, 18)];
+    for (let i = 0; i < 8; i++) {
+      const len = i % 2 ? 0.28 : 0.38;
+      glowParts.push(new THREE.PlaneGeometry(len, 0.045).translate(0.16 + len / 2, 0, 0).rotateZ((i / 8) * Math.PI * 2));
+    }
+    this.screwGlowGeo = mergeGeometries(glowParts);
+    this.screwGlowMat = new THREE.MeshBasicMaterial({
+      color: '#FFD36E', transparent: true, opacity: 0.58, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide,
+    });
     this.bladeGeo = lib.has('Windmill_Blades') ? lib.geometry('Windmill_Blades') : null;
     this.bladeOffset = new THREE.Vector3(0, 5.2, 0.9);
     const wb = lib.props.Windmill_Blades;
@@ -265,6 +275,13 @@ export class World {
     m.compose(v.set(screw.x, screw.y + bob, screw.z), qq, sv.set(s, s, s));
     screw.mesh.setMatrixAt(screw.index, m);
     screw.mesh.instanceMatrix.needsUpdate = true;
+    if (screw.glowMesh) {
+      const pulse = screw.taken ? 0 : 0.92 + Math.sin(this.time * 2.4 + screw.phase) * 0.1;
+      qq.setFromEuler(e.set(0, screw.h, this.time * 0.85 + screw.phase, 'YXZ'));
+      m.compose(v.set(screw.x, screw.y + bob + 0.02, screw.z), qq, sv.set(pulse, pulse, pulse));
+      screw.glowMesh.setMatrixAt(screw.index, m);
+      screw.glowMesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   // returns number of scrap screws collected this step
@@ -461,17 +478,21 @@ export class World {
       im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       im.castShadow = true;
       im.frustumCulled = false;
+      const glow = new THREE.InstancedMesh(this.screwGlowGeo, this.screwGlowMat, screwDefs.length);
+      glow.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      glow.frustumCulled = false;
+      glow.renderOrder = 4;
       screwDefs.forEach((c, k) => {
         const p = road.pointAt(c.i, {});
         const x = p.x + Math.cos(p.h) * c.lat;
         const z = p.z - Math.sin(p.h) * c.lat;
         const y = terrain.hLow(x, z) + lift + 0.55;
-        const screw = { x, y, z, h: p.h, phase: (k % 12) * 0.37, taken: false, mesh: im, index: k };
+        const screw = { x, y, z, h: p.h, phase: (k % 12) * 0.37, taken: false, mesh: im, glowMesh: glow, index: k };
         screws.push(screw);
         this.screws.push(screw);
         this._placeScrew(screw);
       });
-      group.add(im);
+      group.add(im, glow);
     }
 
     this.scene.add(group);
@@ -480,7 +501,7 @@ export class World {
 
   _disposeGroup(group) {
     group.traverse((o) => {
-      if (o.isMesh && o.geometry !== this.coneGeo && o.geometry !== this.bladeGeo && o.geometry !== this.screwGeo) o.geometry.dispose();
+      if (o.isMesh && o.geometry !== this.coneGeo && o.geometry !== this.bladeGeo && o.geometry !== this.screwGeo && o.geometry !== this.screwGlowGeo) o.geometry.dispose();
       if (o.isInstancedMesh) o.dispose();
     });
     group.removeFromParent();
@@ -557,7 +578,8 @@ export class World {
     if (this.coneGeo) this.coneGeo.dispose();
     if (this.bladeGeo) this.bladeGeo.dispose();
     this.screwGeo.dispose();
-    for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat, this.screwMat]) m.dispose();
+    this.screwGlowGeo.dispose();
+    for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat, this.screwMat, this.screwGlowMat]) m.dispose();
   }
 
   // Stream everything around (x, z). budget = how many chunk builds this frame.
