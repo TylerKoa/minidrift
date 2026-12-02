@@ -15,7 +15,6 @@ const ACTIONS = {
   KeyP: 'pro',
   KeyH: 'hud',
   Escape: 'pause',
-  KeyP: 'pause',
   Enter: 'start',
 };
 

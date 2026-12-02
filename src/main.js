@@ -3,23 +3,23 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
-import { World } from './world.js?v=night-glow-1';
-import { RaceWorld } from './raceworld.js';
+import { World } from './world.js?v=breakables-f1-1';
+import { RaceWorld } from './raceworld.js?v=breakables-f1-1';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
 import { Online, lastRoom } from './online.js';
 import { seatChange, resumeRace } from './seats.js';
-import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=camber-1';
+import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=breakables-f1-1';
 import { cleanCode } from './net.js';
-import { PropLibrary } from './props.js';
-import { Car, BOOST_COLORS, carSnow } from './car.js?v=night-glow-1';
+import { PropLibrary } from './props.js?v=breakables-f1-1';
+import { Car, BOOST_COLORS, carSnow } from './car.js?v=breakables-f1-1';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
 import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js?v=mobile-ui-1';
-import { DriftScore, tierFor } from './score.js?v=screws-1';
-import { UI } from './ui.js?v=free-vibe-weather-1';
+import { DriftScore, tierFor } from './score.js?v=breakables-f1-1';
+import { UI } from './ui.js?v=pro-smoke-fix-1';
 import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=free-vibe-weather-1';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
@@ -27,7 +27,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.6.3';
+const GAME_VERSION = 'v1.6.5';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
@@ -1843,6 +1843,7 @@ function loop(now) {
   let impact = 0;
   let cones = 0;
   let screws = 0;
+  let breaks = [];
   if (simulating && race) {
     impact = stepRace(dt);
     updateEffects(dt);
@@ -1853,6 +1854,7 @@ function loop(now) {
     while (acc >= STEP && n < 12) {
       car.step(STEP, inp, world);
       impact = Math.max(impact, world.collideCar(car));
+      if (world.takeBreaks) breaks.push(...world.takeBreaks());
       cones += world.hitCones(car);
       screws += world.checkScrews(car);
       acc -= STEP;
@@ -1903,7 +1905,7 @@ function loop(now) {
     });
   } else if (state === 'play') {
     ui.turbo(car.drifting ? car.chargeLevel : 0, car.boost > 0);
-    const ev = score.update(dt, car, { crash: impact > 4.5, cones, screws });
+    const ev = score.update(dt, car, { crash: impact > 4.5, cones, screws, breaks });
     for (const e of ev) {
       if (e.type === 'bank') {
         const lvl = Math.max(1, DRIFT_LEVEL(e.points));
@@ -1922,6 +1924,9 @@ function loop(now) {
         ui.popup('cone', `+${e.points}`, 'small');
       } else if (e.type === 'screw') {
         ui.popup('scrap screw', `+${e.points}`, 'small');
+      } else if (e.type === 'break') {
+        ui.popup(e.kind, `${e.points}`, 'fail');
+        audio.oops();
       }
     }
 

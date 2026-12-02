@@ -653,13 +653,16 @@ export class Car {
     this.vy -= CAR.gravity * dt;
     this.y += this.vy * dt;
     if (this.y <= g) {
-      if (this.airborne && this.jumpAir) this._land();
+      const wasAirborne = this.airborne;
+      if (wasAirborne && this.jumpAir) this._land();
       this.vyG = damp(this.vyG, clamp((g - this.lastG) / dt, -14, 14), 14, dt);
       this.y = g;
-      this.vy = Math.min(this.vyG, this.rampT > 0 ? 14 : 3.5);
+      // land flat: no relaunch bounce after airtime. Ramps can still launch from the ground.
+      this.vy = wasAirborne ? 0 : Math.min(this.vyG, this.rampT > 0 ? 14 : 3.5);
+      if (wasAirborne) { this.leanP.v = 0; this.leanR.v = 0; }
       this.airborne = false;
       this.airTime = 0;
-      if (this.vy > 5) this.jumpAir = true; // launching off a ramp
+      if (!wasAirborne && this.vy > 5) this.jumpAir = true; // launching off a ramp
       else if (this.rampT <= 0) this.jumpAir = false;
     } else {
       this.airborne = this.y > g + 0.05;

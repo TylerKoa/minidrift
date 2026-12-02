@@ -6,7 +6,7 @@
 import * as THREE from 'three';
 import { Track } from './track.js';
 import { Shapes, color } from './shapes.js';
-import { Batcher, propMatrix, biomeColorFn } from './props.js';
+import { Batcher, propMatrix, biomeColorFn } from './props.js?v=breakables-f1-1';
 import { BIOMES } from './config.js';
 import { mulberry32, hashInts, clamp, smoothstep, makeSimplex, lerp } from './noise.js';
 
@@ -273,6 +273,8 @@ export class RaceWorld {
     this.waterLevel = -1e9;
     this.cones = [];
     this.grid = new Map();
+    this.breaks = [];
+    this.falling = [];
     this.owner = [];
     this.group = new THREE.Group();
     scene.add(this.group);
@@ -740,10 +742,21 @@ uniform float uSnow;`)
         if (!lib.has(name)) continue;
         const isRock = name.startsWith('Rock');
         const scale = isRock ? 0.6 + r3 * 1.0 : 0.8 + r3 * 0.7;
-        propMatrix(px, h - 0.15, pz, r2 * 40, scale, false, m);
-        getB(px, pz).add(name, m, biomeColorFn(name, this.biome, r3, r1));
         const cr = COLL[name];
-        if (cr && d < 45) this._addCollider({ x: px, z: pz, r: cr * scale });
+        if (cr && d < 45 && name.startsWith('Tree_')) {
+          const mesh = new THREE.Mesh(lib.geometry(name, biomeColorFn(name, this.biome, r3, r1)), this.mat);
+          mesh.position.set(px, h - 0.15, pz);
+          mesh.rotation.y = r2 * 40;
+          mesh.scale.setScalar(scale);
+          mesh.castShadow = true;
+          mesh.receiveShadow = true;
+          this.group.add(mesh);
+          this._addCollider({ x: px, z: pz, r: cr * scale, kind: 'tree', mesh, broken: false });
+        } else {
+          propMatrix(px, h - 0.15, pz, r2 * 40, scale, false, m);
+          getB(px, pz).add(name, m, biomeColorFn(name, this.biome, r3, r1));
+          if (cr && d < 45) this._addCollider({ x: px, z: pz, r: cr * scale });
+        }
       }
     }
     for (const b of batches.values()) {
@@ -820,8 +833,14 @@ uniform float uSnow;`)
         const turn = Math.sign(tr.k[(i + 13) % tr.n]);
         tr.offsetPoint(i, -(hw + 1.6), pt);
         const y = this.terrain.height(pt.x, pt.z);
-        batch.add('Sign_Curve', propMatrix(pt.x, y - 0.05, pt.z, pt.h + Math.PI, 1, turn > 0), null);
-        this._addCollider({ x: pt.x, z: pt.z, r: 0.12 });
+        const signMesh = new THREE.Mesh(this.lib.geometry('Sign_Curve'), this.mat);
+        signMesh.position.set(pt.x, y - 0.05, pt.z);
+        signMesh.rotation.y = pt.h + Math.PI;
+        if (turn > 0) signMesh.scale.x = -1;
+        signMesh.castShadow = true;
+        signMesh.receiveShadow = true;
+        this.group.add(signMesh);
+        this._addCollider({ x: pt.x, z: pt.z, r: 0.16, kind: 'sign', mesh: signMesh, broken: false });
       }
     }
     const m = new THREE.Mesh(s.build(), this.mat);
@@ -1302,6 +1321,38 @@ uniform float uSnow;`)
     }
   }
 
+  takeBreaks() {
+    const out = this.breaks;
+    this.breaks = [];
+    return out;
+  }
+
+  _breakProp(col, car) {
+    col.broken = true;
+    this.breaks.push(col.kind);
+    let dx = col.x - car.x;
+    let dz = col.z - car.z;
+    let d = Math.hypot(dx, dz);
+    if (d < 0.05) { dx = car.vx; dz = car.vz; d = Math.hypot(dx, dz) || 1; }
+    dx /= d; dz /= d;
+    if (col.mesh) this.falling.push({ mesh: col.mesh, t: 0, rot: 0, axis: new THREE.Vector3(dz, 0, -dx) });
+    const keep = col.kind === 'tree' ? 0.72 : 0.86;
+    car.vx *= keep;
+    car.vz *= keep;
+    car.w += (Math.random() - 0.5) * (col.kind === 'tree' ? 0.7 : 0.35);
+  }
+
+  _updateFalling(dt) {
+    for (let i = this.falling.length - 1; i >= 0; i--) {
+      const f = this.falling[i];
+      f.t += dt;
+      const step = Math.min(dt * 2.6, Math.max(0, 1.45 - f.rot));
+      if (step > 0) { f.mesh.rotateOnWorldAxis(f.axis, step); f.rot += step; }
+      if (f.t > 1.5) f.mesh.position.y -= dt * 0.22;
+      if (f.t > 2.4) this.falling.splice(i, 1);
+    }
+  }
+
   collideCar(car) {
     let impact = 0;
     const s = Math.sin(car.yaw);
@@ -1331,7 +1382,16 @@ uniform float uSnow;`)
             const ddz = pz - cz;
             const d = Math.hypot(ddx, ddz);
             const min = R + col.r;
-            if (d >= min || d < 1e-5) continue;
+            if (d >= min) continue;
+            if (col.kind) {
+              if (col.broken) continue;
+              if (car.speed > 3) {
+                this._breakProp(col, car);
+                impact = Math.max(impact, 2.2);
+                continue;
+              }
+              if (d < 1e-5) continue;
+            } else if (d < 1e-5) continue;
             const nx = ddx / d;
             const nz = ddz / d;
             const pen = min - d;
@@ -1459,6 +1519,7 @@ uniform float uSnow;`)
   update(dt) {
     this.time += dt;
     if (this.traffic.length) this._placeTraffic(dt);
+    this._updateFalling(dt);
     // pads pulse
     const pulse = 0.75 + 0.25 * Math.sin(this.time * 8);
     this.padMat.color.setScalar(pulse);

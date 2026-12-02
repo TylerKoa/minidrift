@@ -111,7 +111,7 @@ export class UI {
         }
       }
     };
-    segFill('[data-smokes]', SMOKES, (k) => h.onSmoke(k), 'smoke');
+    segFill('[data-smokes]', SMOKES, (k, inGarage) => h.onSmoke(k, inGarage), 'smoke');
     for (const box of document.querySelectorAll('[data-glows]')) {
       for (const g of GLOWS) {
         const b = document.createElement('button');

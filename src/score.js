@@ -76,6 +76,14 @@ export class DriftScore {
       this.total += 50 * opts.cones;
       ev.push({ type: 'cone', points: 50 * opts.cones });
     }
+    if (opts.breaks && opts.breaks.length) {
+      for (const kind of opts.breaks) {
+        const loss = kind === 'tree' ? 150 : 75;
+        if (this.active) this.chain = Math.max(0, this.chain - loss);
+        else this.total = Math.max(0, this.total - loss);
+        ev.push({ type: 'break', kind, points: -loss });
+      }
+    }
     if (opts.screws) {
       this.screws += opts.screws;
       if (this.active) {

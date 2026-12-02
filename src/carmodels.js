@@ -16,6 +16,7 @@ export const BODIES = [
   { key: 'trail', name: 'Trail Buddy', blurb: 'boxy 4x4. shrugs off grass and mud', stats: { top: 0.975, accel: 1.07, offroad: 1.7 } },
   // the Blender pickup (truck.glb). grip / drift / bounce tweak the feel: floaty, slidey, bouncy
   { key: 'truck', name: 'Mini Pickup', blurb: 'lifted toy truck. floaty and bouncy', fixed: true, stats: { top: 0.96, accel: 0.97, offroad: 1.5, grip: 0.95, drift: 1.12, bounce: 1.5 } },
+  { key: 'f1', name: 'Pocket F1', blurb: 'open-wheel rocket. grippy, low, hates grass', fixed: true, stats: { top: 1.08, accel: 1.08, offroad: 0.55, grip: 1.12, drift: 0.9, bounce: 0.7 } },
 ];
 
 // truck.glb, set by main.js once it has loaded (null = the truck isn't available)
@@ -314,6 +315,60 @@ function buildTrail(P) {
   };
 }
 
+
+// A tiny open-wheel F1 car: low nose, wide front wing, sidepods, halo, airbox and rear wing.
+function buildF1(P) {
+  const wz = 0.62;
+  const r = 0.3;
+  // floor and diffuser
+  P.box('Trim', 0.86, 0.05, 1.9, 0, 0.17, -0.02);
+  P.box('Trim', 0.72, 0.08, 0.24, 0, 0.22, -0.98, -0.18);
+  for (const x of [-0.24, -0.08, 0.08, 0.24]) P.box('Trim', 0.02, 0.12, 0.2, x, 0.24, -0.99, -0.18);
+  // nose cone down to the front wing
+  P.extrude('Paint', [[1.08, 0.22], [1.02, 0.34], [0.62, 0.43], [0.24, 0.5], [0.08, 0.42], [0.12, 0.24], [0.72, 0.2]], 0.16, 0.015);
+  P.box('Trim', 1.28, 0.045, 0.2, 0, 0.16, 1.04, 0.08);
+  P.box('Paint', 1.12, 0.03, 0.12, 0, 0.23, 0.98, 0.22);
+  P.box2('Trim', 0.03, 0.16, 0.24, 0.64, 0.22, 1.02, 0.08);
+  // monocoque and cockpit
+  P.extrude('Paint', [[0.28, 0.24], [0.24, 0.52], [-0.05, 0.62], [-0.42, 0.58], [-0.58, 0.34], [-0.3, 0.22]], 0.3, 0.025);
+  P.box('Trim', 0.34, 0.05, 0.42, 0, 0.6, -0.08);
+  P.cyl('Glass', 0.11, 0.05, 0, 0.63, -0.05, 'y', 10); // helmet-ish cockpit top
+  // halo: front post plus side bars
+  P.cyl('Trim', 0.025, 0.34, 0, 0.66, 0.13, 'z', 6, 0.025, 0.55);
+  P.cyl2('Trim', 0.022, 0.42, 0.2, 0.7, -0.06, 'z', 6);
+  P.cyl('Trim', 0.022, 0.4, 0, 0.72, -0.26, 'x', 6);
+  // sidepods and cooling inlets
+  P.box2('Paint', 0.24, 0.24, 0.72, 0.38, 0.36, -0.18, 0, 0.06, 0);
+  P.box2('Trim', 0.03, 0.13, 0.3, 0.505, 0.4, 0.08);
+  P.box2('Trim', 0.2, 0.03, 0.5, 0.42, 0.24, -0.28, 0, 0.12, 0); // floor edge wing
+  // engine cover, shark fin and airbox
+  P.extrude('Paint', [[-0.18, 0.55], [-0.3, 0.82], [-0.58, 0.86], [-0.82, 0.62], [-0.86, 0.42], [-0.45, 0.4]], 0.13, 0.015);
+  P.box('Trim', 0.16, 0.1, 0.05, 0, 0.86, -0.42);
+  P.box('Paint', 0.025, 0.3, 0.42, 0, 0.72, -0.62, -0.08);
+  P.cyl('Chrome', 0.035, 0.08, 0, 0.55, -0.88, 'z', 8); // exhaust
+  // rear wing
+  P.box2('Trim', 0.03, 0.34, 0.08, 0.2, 0.68, -0.9, -0.12);
+  P.box('Paint', 0.98, 0.035, 0.2, 0, 0.88, -0.94, 0.18);
+  P.box('Paint', 0.9, 0.025, 0.12, 0, 0.97, -1.0, 0.34);
+  P.box2('Trim', 0.025, 0.22, 0.26, 0.49, 0.9, -0.96, 0.18);
+  P.box('TailLight', 0.07, 0.05, 0.02, 0, 0.62, -1.02);
+  // suspension arms to the exposed wheels
+  for (const z of [wz, -wz]) {
+    P.cyl2('Trim', 0.016, 0.34, 0.42, 0.34, z + 0.08, 'x', 5);
+    P.cyl2('Trim', 0.016, 0.34, 0.42, 0.27, z - 0.08, 'x', 5);
+  }
+  P.box2('Paint', 0.08, 0.04, 0.05, 0.34, 0.58, 0.16); // mirrors
+  return {
+    side: 0.52,
+    wheels: { fz: wz, rz: -wz, fx: 0.56, rx: 0.57, s: r / WHEEL_R, w: 1.35 },
+    deck: { z: -0.9, y: 0.82, w: 0.42 },
+    pipes: [{ x: 0, y: 0.55, z: -0.94 }],
+    sill: 0.2,
+    nose: { z: 1.08, y: 0.18, w: 0.62 },
+    tail: { z: -1.02, y: 0.24, w: 0.44 },
+  };
+}
+
 // ---- mods -----------------------------------------------------------------------------------
 
 function addWidebody(P, A) {
@@ -430,6 +485,7 @@ export function buildCarModel(template, lookIn) {
   let A;
   if (look.body === 'gt') A = buildGT(P);
   else if (look.body === 'trail') A = buildTrail(P);
+  else if (look.body === 'f1') { A = buildF1(P); look.kit = 0; look.wing = 0; look.pipes = 0; }
   else {
     const body = worldClone('Body');
     body.name = 'Body';

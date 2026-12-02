@@ -8,7 +8,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Terrain } from './terrain.js';
 import { MeshBuilder } from './meshbuilder.js';
 import { Shapes } from './shapes.js';
-import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js';
+import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js?v=breakables-f1-1';
 import { mulberry32, hashInts, clamp } from './noise.js';
 
 const CELL = 8;
@@ -79,6 +79,8 @@ export class World {
     this.windmills = [];
     this.cones = [];
     this.screws = [];
+    this.breaks = [];
+    this.falling = [];
 
     // shared dynamic geometries
     this.coneGeo = lib.has('Cone') ? lib.geometry('Cone') : null;
@@ -144,6 +146,38 @@ export class World {
     owner.length = 0;
   }
 
+  takeBreaks() {
+    const out = this.breaks;
+    this.breaks = [];
+    return out;
+  }
+
+  _breakProp(col, car) {
+    col.broken = true;
+    this.breaks.push(col.kind);
+    let dx = col.x - car.x;
+    let dz = col.z - car.z;
+    let d = Math.hypot(dx, dz);
+    if (d < 0.05) { dx = car.vx; dz = car.vz; d = Math.hypot(dx, dz) || 1; }
+    dx /= d; dz /= d;
+    if (col.mesh) this.falling.push({ mesh: col.mesh, t: 0, rot: 0, axis: new THREE.Vector3(dz, 0, -dx) });
+    const keep = col.kind === 'tree' ? 0.72 : 0.86;
+    car.vx *= keep;
+    car.vz *= keep;
+    car.w += (Math.random() - 0.5) * (col.kind === 'tree' ? 0.7 : 0.35);
+  }
+
+  _updateFalling(dt) {
+    for (let i = this.falling.length - 1; i >= 0; i--) {
+      const f = this.falling[i];
+      f.t += dt;
+      const step = Math.min(dt * 2.6, Math.max(0, 1.45 - f.rot));
+      if (step > 0) { f.mesh.rotateOnWorldAxis(f.axis, step); f.rot += step; }
+      if (f.t > 1.5) f.mesh.position.y -= dt * 0.22;
+      if (f.t > 2.4) this.falling.splice(i, 1);
+    }
+  }
+
   // Push the car out of trees/rocks/houses/fences. Returns impact speed (0 if none).
   collideCar(car) {
     let impact = 0;
@@ -174,7 +208,16 @@ export class World {
             const ddz = pz - cz;
             const d = Math.hypot(ddx, ddz);
             const min = R + col.r;
-            if (d >= min || d < 1e-5) continue;
+            if (d >= min) continue;
+            if (col.kind) {
+              if (col.broken) continue;
+              if (car.speed > 3) {
+                this._breakProp(col, car);
+                impact = Math.max(impact, 2.2);
+                continue;
+              }
+              if (d < 1e-5) continue;
+            } else if (d < 1e-5) continue;
             const nx = ddx / d;
             const nz = ddz / d;
             const pen = min - d;
@@ -432,8 +475,14 @@ export class World {
       const o = -(hw + sh + 0.6);
       const x = road.x[s.i] + Math.cos(h) * o;
       const z = road.z[s.i] - Math.sin(h) * o;
-      batch.add('Sign_Curve', propMatrix(x, terrain.height(x, z) - 0.05, z, h + Math.PI, 1, s.turn > 0), null);
-      this._addCollider({ x, z, r: 0.12 }, owner);
+      const signMesh = new THREE.Mesh(this.lib.geometry('Sign_Curve'), this.mat);
+      signMesh.position.set(x, terrain.height(x, z) - 0.05, z);
+      signMesh.rotation.y = h + Math.PI;
+      if (s.turn > 0) signMesh.scale.x = -1;
+      signMesh.castShadow = true;
+      signMesh.receiveShadow = true;
+      group.add(signMesh);
+      this._addCollider({ x, z, r: 0.16, kind: 'sign', mesh: signMesh, broken: false }, owner);
     }
     terrain.biomeAt(road.x[i0], road.z[i0], bi);
     const biome = BIOMES[bi.w > 0.5 ? bi.b : bi.a];
@@ -552,6 +601,16 @@ export class World {
     }
     const owner = [];
     for (const c of res.colliders) this._addCollider(c, owner);
+    for (const b of res.breakables || []) {
+      const mesh = new THREE.Mesh(this.lib.geometry(b.name, b.colorFn), this.mat);
+      mesh.position.set(b.x, b.y, b.z);
+      mesh.rotation.y = b.yaw;
+      mesh.scale.setScalar(b.scale);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+      this._addCollider({ x: b.x, z: b.z, r: b.r, kind: b.kind, mesh, broken: false }, owner);
+    }
     const mills = [];
     if (this.bladeGeo) {
       for (const w of res.windmills) {
@@ -686,5 +745,6 @@ export class World {
     for (const m of this.windmills) m.blades.rotation.z += m.speed * dt;
     this._updateCones(dt);
     this._updateScrews();
+    this._updateFalling(dt);
   }
 }

@@ -213,6 +213,7 @@ export function scatterChunk(world, cx, cz) {
   const rng = mulberry32(hashInts(cx, cz, world.seed));
   const batch = new Batcher(lib);
   const colliders = [];
+  const breakables = [];
   const windmills = [];
   const exclusions = [];
   const hw = ROAD.halfWidth;
@@ -286,10 +287,14 @@ export function scatterChunk(world, cx, cz) {
       if (!lib.has(name)) continue;
       const isRock = name.startsWith('Rock');
       const scale = isRock ? 0.6 + r3 * 0.9 : 0.75 + r3 * 0.55;
-      propMatrix(x, h - 0.15, z, r2 * 40, scale, false, m);
-      batch.add(name, m, biomeColorFn(name, biome, r3, r1));
       const cr = COLLIDE[name];
-      if (cr) colliders.push({ x, z, r: cr * scale });
+      if (cr && name.startsWith('Tree_')) {
+        breakables.push({ kind: 'tree', name, x, y: h - 0.15, z, yaw: r2 * 40, scale, r: cr * scale, colorFn: biomeColorFn(name, biome, r3, r1) });
+      } else {
+        propMatrix(x, h - 0.15, z, r2 * 40, scale, false, m);
+        batch.add(name, m, biomeColorFn(name, biome, r3, r1));
+        if (cr) colliders.push({ x, z, r: cr * scale });
+      }
     }
   }
 
@@ -321,5 +326,5 @@ export function scatterChunk(world, cx, cz) {
     }
   }
 
-  return { geometry: batch.build(), colliders, windmills };
+  return { geometry: batch.build(), colliders, breakables, windmills };
 }

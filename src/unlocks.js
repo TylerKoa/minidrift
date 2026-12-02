@@ -4,6 +4,7 @@ export const UNLOCK_COSTS = {
   'car:gt': 18,
   'car:trail': 14,
   'car:truck': 22,
+  'car:f1': 30,
   'mod:kit:1': 8,
   'mod:wing:1': 6,
   'mod:wing:2': 12,
