@@ -361,6 +361,13 @@ input[type='range']::-moz-range-thumb {
   background: var(--cream2);
   overflow: hidden;
 }
+.load-version {
+  margin-top: 10px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  opacity: 0.62;
+}
 .load-bar i {
   display: block;
   height: 100%;

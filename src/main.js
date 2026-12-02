@@ -19,7 +19,7 @@ import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js?v=mobile-ui-1';
 import { DriftScore, tierFor } from './score.js?v=screws-1';
-import { UI } from './ui.js?v=garage-draft-1';
+import { UI } from './ui.js?v=update-version-1';
 import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=garage-draft-1';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
@@ -27,6 +27,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
+const GAME_VERSION = 'v1.5.0';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
@@ -465,12 +466,33 @@ const ui = new UI({
     saveSettings();
     syncUi();
   },
+  onUpdateGame: async () => {
+    saveSettings();
+    ui.note('updating game...');
+    try {
+      if ('caches' in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if ('serviceWorker' in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map((r) => r.unregister()));
+      }
+    } catch {
+      /* cache clearing is best effort; the fresh URL below still busts the page */
+    }
+    const url = new URL(location.href);
+    url.searchParams.set('fresh', String(Date.now()));
+    location.replace(url.href);
+  },
   onSfxVol: (v) => {
     settings.sfxVol = v;
     audio.setSfxVolume(v);
     saveSettings();
   },
 });
+document.getElementById('loading-version').textContent = GAME_VERSION;
+document.getElementById('btn-update').textContent = `update game · ${GAME_VERSION}`;
 syncUi();
 showRaceBest();
 

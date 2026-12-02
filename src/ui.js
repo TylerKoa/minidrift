@@ -239,6 +239,7 @@ export class UI {
     seg('#seg-tilt', (v) => h.onTilt(+v));
     $('#vol-music').addEventListener('input', (e) => h.onMusicVol(+e.target.value));
     $('#vol-sfx').addEventListener('input', (e) => h.onSfxVol(+e.target.value));
+    $('#btn-update').addEventListener('click', () => h.onUpdateGame());
     // keep keyboard focus off buttons so space/arrows go to the car
     document.addEventListener('click', (e) => {
       if (e.target.closest('button')) e.target.closest('button').blur();
