@@ -13,7 +13,7 @@ import { seatChange, resumeRace } from './seats.js';
 import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=breakables-f1-1';
 import { cleanCode } from './net.js';
 import { PropLibrary } from './props.js?v=breakables-f1-1';
-import { Car, BOOST_COLORS, carSnow } from './car.js?v=breakables-f1-1';
+import { Car, BOOST_COLORS, carSnow } from './car.js?v=reverse-drift-1';
 import { Sky } from './sky.js';
 import { Post } from './post.js';
 import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
@@ -28,7 +28,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.7.0';
+const GAME_VERSION = 'v1.7.1';
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
@@ -1652,10 +1652,11 @@ function updateCarEffects(c, k, dt, near) {
   let a = fx.get(c);
   if (!a) fx.set(c, (a = { puff: 0, dust: 0, spark: 0, ember: 0, mud: 0 }));
   const sliding = c.drifting && !c.airborne && c.speed > 4 && Math.abs(c.driftAngle) > 0.12 && !c.offroad;
+  const burnout = !!c.burnout && !c.offroad;
   const hardBrake = c.braking && c.speed > 9 && !c.offroad && !c.airborne;
   for (let i = 0; i < 2; i++) {
     c.rearWheelWorld(_wp, i);
-    if ((sliding || hardBrake) && near) {
+    if ((sliding || hardBrake || burnout) && near) {
       const strength = sliding ? clamp(Math.abs(c.driftAngle) * 1.3, 0.25, 0.85) : 0.3;
       skids.add(k * 2 + i, _wp.x, _wp.y, _wp.z, strength, 0.16);
     } else skids.breakTrail(k * 2 + i);
@@ -1676,9 +1677,9 @@ function updateCarEffects(c, k, dt, near) {
   }
 
   // drift smoke: the player's chosen style; rivals puff plain cloud smoke at half rate
-  if (sliding) {
+  if (sliding || burnout) {
     const style = k === 0 ? settings.smoke : 'cloud';
-    a.puff += dt * (12 + Math.abs(c.driftAngle) * 40) * clamp(c.speed / 14, 0.4, 1.3) * (k ? 0.5 : 1) * smoke.rate(style);
+    a.puff += dt * (burnout ? 26 : (12 + Math.abs(c.driftAngle) * 40) * clamp(c.speed / 14, 0.4, 1.3)) * (k ? 0.5 : 1) * smoke.rate(style);
     while (a.puff >= 1) {
       a.puff -= 1;
       c.rearWheelWorld(_wp, Math.random() < 0.5 ? 0 : 1);

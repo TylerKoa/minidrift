@@ -14,7 +14,7 @@ export const CAR = {
   wheelBase: 1.08,
   topSpeed: 33,
   offTop: 18,
-  reverseTop: 8,
+  reverseTop: 18,
   accel: 24, // punchy kart-style launch (race mode)
   accelChill: 14.5, // smooth pull in free roam
   brake: 22,
@@ -163,6 +163,7 @@ export class Car {
     this.vF = 0;
     this.steerVis = 0;
     this.braking = false;
+    this.burnout = false;
     this.throttle = 0;
     this.airborne = false;
     this.q = {};
@@ -534,11 +535,12 @@ export class Car {
     const wasDrifting = this.drifting;
     if (!this.drifting) {
       // no hop: the car stays planted and just swings into a smooth slide
-      if (inp.handbrake && speed > 6 && vF > 0 && Math.abs(this.steer) > 0.15 && !this.airborne) {
+      if (inp.handbrake && speed > 5 && Math.abs(vF) > 4 && Math.abs(this.steer) > 0.15 && !this.airborne) {
         this._startDrift(1);
       } else if (vF > 12.5 && this.hardSteer > 0.24 && demand > CAR.maxLat * 1.2) this._startDrift(0.6);
     } else {
-      if (speed < 4 || vF < 0.5) {
+      const donutHold = inp.throttle > 0.5 && Math.abs(this.steer) > 0.7;
+      if (speed < (donutHold ? 2 : 3.5)) {
         this.drifting = false;
         this.charge = 0;
       } else if (Math.abs(driftAngle) < 0.1 && !inp.handbrake) {
@@ -577,7 +579,15 @@ export class Car {
       const reach = (inp.handbrake ? 1.0 : CAR.driftAngle + CAR.driftThrottleAngle * thrIn) * (this.spec.drift ?? 1);
       const angT = clamp(this.steer, -1, 1) * reach;
       let wT = this.phiDot + CAR.driftAngleRate * (angT - driftAngle);
-      const lim = 1.05;
+      let lim = 1.05;
+      // held handbrake + steer = spin it around (works rolling backwards too: J-turns and 360s)
+      const spin = inp.handbrake && Math.abs(this.steer) > 0.35 && speed > 4;
+      const donut = thrIn > 0.5 && Math.abs(this.steer) > 0.7 && speed > 2;
+      if (spin || donut) {
+        const dir = Math.sign(vF * this.steer) || Math.sign(this.steer) || 1;
+        wT = dir * (spin ? 2.6 + Math.min(speed, 25) * 0.045 : 2.7);
+        lim = 3.2;
+      }
       if (Math.abs(driftAngle) > lim) wT -= (driftAngle - Math.sign(driftAngle) * lim) * 6;
       this.w = damp(this.w, wT, 8, dt);
     } else {
@@ -587,8 +597,10 @@ export class Car {
     // longitudinal
     const thr = inp.throttle;
     const brk = inp.brake;
+    // burnout: gas + brake (or handbrake) at a standstill spins the rears in place
+    this.burnout = !this.airborne && speed < 3 && thr > 0.55 && (brk > 0.35 || inp.handbrake);
     let aF = 0;
-    if (thr > 0 && vF < topSpeed) {
+    if (!this.burnout && thr > 0 && vF < topSpeed) {
       const r = Math.max(0, vF) / topSpeed;
       aF += (kart ? CAR.accel : CAR.accelChill) * this.perf.accel * sp.accel * thr * (1 - r * r * 0.82) * (this.drifting ? 1.08 : 1);
     }
@@ -598,9 +610,9 @@ export class Car {
     }
     if (brk > 0) {
       if (vF > 0.6) aF -= CAR.brake * brk;
-      else if (vF > -CAR.reverseTop) aF -= 9 * brk;
+      else if (vF > -CAR.reverseTop) aF -= 13 * brk;
     }
-    if (inp.handbrake) aF -= Math.sign(vF) * (this.drifting ? 2.6 : 9);
+    if (inp.handbrake && !this.burnout) aF -= Math.sign(vF) * (this.drifting ? 2.6 : 9);
     aF -= Math.sign(vF) * (0.35 + 0.0016 * vF * vF + ((this.offroad && !boosting ? 1.6 : 0) + this.mud * 4) / sp.offroad);
     if (vF > topSpeed) aF -= (vF - topSpeed) * (boosting ? 1.5 : 1.1);
     if (!this.airborne) aF -= 9.8 * this.slopeF * 0.75;
@@ -611,8 +623,13 @@ export class Car {
     // lateral grip (part of the lost sideways speed is kept as forward speed while drifting)
     // (capped so a drift can never add speed on its own)
     const vLn = vL * Math.exp(-this.grip * dt);
-    if (this.drifting && vF > 0) vF += (Math.sqrt(vF * vF + vL * vL - vLn * vLn) - vF) * CAR.driftKeep;
+    if (this.drifting && vF !== 0) vF += Math.sign(vF) * (Math.sqrt(vF * vF + vL * vL - vLn * vLn) - Math.abs(vF)) * CAR.driftKeep;
     vL = vLn;
+    if (this.burnout) {
+      const hold = Math.exp(-10 * dt);
+      vF *= hold;
+      vL *= hold;
+    }
 
     const pvx = this.vx;
     const pvz = this.vz;
@@ -840,7 +857,7 @@ export class Car {
     this.steerVis = damp(this.steerVis, steerT, 14, dt);
     const camber = this.look.camber === 2 ? 0.3 : this.look.camber === 1 ? 0.13 : 0;
     for (const w of this.wheels) {
-      w.spinner.rotation.x += (this.vF / w.radius) * dt;
+      w.spinner.rotation.x += ((this.vF + (this.burnout && !w.front ? 7 : 0)) / w.radius) * dt;
       if (w.front) w.pivot.rotation.y = this.steerVis;
       w.pivot.rotation.z = camber * (w.left ? 1 : -1);
     }
