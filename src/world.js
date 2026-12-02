@@ -90,14 +90,10 @@ export class World {
       color: '#9A8F84', emissive: '#2A2118', emissiveIntensity: 0.16,
       metalness: 0.78, roughness: 0.52, flatShading: true,
     });
-    const glowParts = [new THREE.CircleGeometry(0.15, 18)];
-    for (let i = 0; i < 8; i++) {
-      const len = i % 2 ? 0.28 : 0.38;
-      glowParts.push(new THREE.PlaneGeometry(len, 0.045).translate(0.16 + len / 2, 0, 0).rotateZ((i / 8) * Math.PI * 2));
-    }
-    this.screwGlowGeo = mergeGeometries(glowParts);
+    this.screwGlowGeo = new THREE.PlaneGeometry(1.25, 1.25);
+    this.screwGlowTex = this._makeScrewGlowTexture();
     this.screwGlowMat = new THREE.MeshBasicMaterial({
-      color: '#FFD36E', transparent: true, opacity: 0.58, blending: THREE.AdditiveBlending,
+      map: this.screwGlowTex, color: '#FFD98A', transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending,
       depthWrite: false, side: THREE.DoubleSide,
     });
     this.bladeGeo = lib.has('Windmill_Blades') ? lib.geometry('Windmill_Blades') : null;
@@ -262,6 +258,34 @@ export class World {
   }
 
   // ---- scrap screws ----------------------------------------------------------------------------
+
+  _makeScrewGlowTexture() {
+    const size = 128;
+    const data = new Uint8Array(size * size * 4);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const nx = (x / (size - 1)) * 2 - 1;
+        const ny = (y / (size - 1)) * 2 - 1;
+        const r = Math.hypot(nx, ny);
+        const a = Math.atan2(ny, nx);
+        const ray = Math.pow(Math.max(0, 1 - Math.abs(Math.sin(a * 4))), 2);
+        const radial = Math.max(0, 1 - r);
+        const falloff = radial * radial * (3 - 2 * radial);
+        const rayFade = Math.min(1, Math.max(0, (r - 0.06) / 0.25));
+        const center = Math.exp(-r * r * 7);
+        const alpha = Math.min(1, center * 0.48 + ray * rayFade * falloff * 0.58);
+        const o = (y * size + x) * 4;
+        data[o] = 255;
+        data[o + 1] = 216;
+        data[o + 2] = 138;
+        data[o + 3] = Math.round(alpha * 255);
+      }
+    }
+    const tex = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    return tex;
+  }
 
   _placeScrew(screw) {
     const m = this._m || (this._m = new THREE.Matrix4());
@@ -579,6 +603,7 @@ export class World {
     if (this.bladeGeo) this.bladeGeo.dispose();
     this.screwGeo.dispose();
     this.screwGlowGeo.dispose();
+    this.screwGlowTex.dispose();
     for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat, this.screwMat, this.screwGlowMat]) m.dispose();
   }
 

@@ -42,6 +42,25 @@ export const unlockId = (kind, key) => `${kind}:${key}`;
 export const unlockCost = (id) => UNLOCK_COSTS[id] || 0;
 export const isUnlocked = (settings, id) => unlockCost(id) === 0 || !!(settings && settings.unlocked && settings.unlocked[id]);
 
+export function draftUnlockIds(draft) {
+  const ids = [];
+  if (!draft) return ids;
+  if (draft.paint) ids.push(unlockId('paint', draft.paint));
+  if (draft.glow) ids.push(unlockId('glow', draft.glow));
+  if (draft.smoke) ids.push(unlockId('smoke', draft.smoke));
+  const look = draft.look || {};
+  if (look.body) ids.push(unlockId('car', look.body));
+  if (look.kit) ids.push(unlockId('mod', `kit:${look.kit}`));
+  if (look.wing) ids.push(unlockId('mod', `wing:${look.wing}`));
+  if (look.pipes) ids.push(unlockId('mod', `pipes:${look.pipes}`));
+  if (look.camber) ids.push(unlockId('mod', `camber:${look.camber}`));
+  return ids;
+}
+
+export function draftUnlockCost(settings, draft) {
+  return draftUnlockIds(draft).reduce((sum, id) => sum + (isUnlocked(settings, id) ? 0 : unlockCost(id)), 0);
+}
+
 export function selectedUnlockIds(settings) {
   const ids = [];
   if (!settings) return ids;

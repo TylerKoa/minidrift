@@ -13,7 +13,7 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="theme-color" content="#ff7a59" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./style.css?v=mobile-ui-1" />
+    <link rel="stylesheet" href="./style.css?v=garage-draft-1" />
     <script type="importmap">
       {
         "imports": {
@@ -121,6 +121,7 @@
           <button id="btn-garage-done" class="btn">done</button>
         </div>
         <div class="screw-bank">scrap screws <b data-screw-count>0</b></div>
+        <div class="garage-preview" id="garage-preview">Pocket Coupe preview</div>
         <div class="cars" id="car-list"></div>
         <div class="opt">
           <span class="lbl">paint</span>
@@ -150,7 +151,11 @@
           <span class="lbl">smoke</span>
           <div class="seg" data-smokes></div>
         </div>
-        <div class="garage-foot">drag to spin the car. collect scrap screws on the endless road to unlock cars, mods and effects.</div>
+        <div class="garage-buy">
+          <div class="garage-total"><span>total</span><b id="garage-total">0 screws</b></div>
+          <button id="btn-buy" class="btn">equip</button>
+        </div>
+        <div class="garage-foot">preview your dream car first. buy/equip applies it; done leaves your current car unchanged.</div>
       </div>
     </div>
 
@@ -344,6 +349,6 @@
 
     <div id="error" class="screen hidden"><div class="load-card"><b>Something went wrong.</b><pre id="error-text"></pre></div></div>
 
-    <script type="module" src="./src/main.js?v=camber-1"></script>
+    <script type="module" src="./src/main.js?v=garage-draft-1"></script>
   </body>
 </html>

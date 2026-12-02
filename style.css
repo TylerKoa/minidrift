@@ -1587,6 +1587,42 @@ body.mp-host .mp-guest {
   height: 100%;
   background: var(--coral);
 }
+.garage-preview {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 800;
+}
+.garage-buy {
+  position: sticky;
+  bottom: -16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px -20px -16px;
+  padding: 12px 20px 16px;
+  background: var(--cream);
+  border-top: 2.5px solid var(--ink);
+}
+.garage-total {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.05;
+}
+.garage-total span {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  opacity: 0.62;
+}
+.garage-total b {
+  font-size: 20px;
+}
+.garage-buy .btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
 .garage-foot {
   margin-top: 14px;
   font-size: 12px;

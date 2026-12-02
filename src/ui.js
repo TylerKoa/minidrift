@@ -2,7 +2,7 @@
 
 import { PAINTS, VIBES } from './config.js';
 import { tierFor } from './score.js?v=screws-1';
-import { unlockId, unlockCost, isUnlocked } from './unlocks.js';
+import { unlockId, unlockCost, isUnlocked, draftUnlockCost } from './unlocks.js?v=garage-draft-1';
 import { WEATHERS } from './weather.js';
 import { SMOKES } from './effects.js';
 
@@ -71,7 +71,7 @@ export class UI {
         b.dataset.v = p.key;
         b.dataset.name = p.name;
         b.dataset.unlock = unlockId('paint', p.key);
-        b.addEventListener('click', () => h.onPaint(p.key));
+        b.addEventListener('click', () => h.onPaint(p.key, !!b.closest('#garage')));
         box.appendChild(b);
       }
     }
@@ -105,7 +105,7 @@ export class UI {
           b.dataset.v = it.key;
           b.dataset.name = it.name;
           if (kind) b.dataset.unlock = unlockId(kind, it.key);
-          b.addEventListener('click', () => fn(it.key));
+          b.addEventListener('click', () => fn(it.key, !!b.closest('#garage')));
           box.appendChild(b);
         }
       }
@@ -123,7 +123,7 @@ export class UI {
         b.dataset.v = g.key;
         b.dataset.name = g.name;
         b.dataset.unlock = unlockId('glow', g.key);
-        b.addEventListener('click', () => h.onGlow(g.key));
+        b.addEventListener('click', () => h.onGlow(g.key, !!b.closest('#garage')));
         box.appendChild(b);
       }
     }
@@ -149,6 +149,7 @@ export class UI {
     // garage
     $('#btn-garage').addEventListener('click', () => h.onGarage(true));
     $('#btn-garage-done').addEventListener('click', () => h.onGarage(false));
+    $('#btn-buy').addEventListener('click', () => h.onBuyDraft());
     const bar = (v, lo, hi) => Math.round(Math.max(0.08, Math.min(1, (v - lo) / (hi - lo))) * 100);
     for (const c of BODIES) {
       const b = document.createElement('button');
@@ -294,17 +295,18 @@ export class UI {
   }
 
   sync(s) {
+    const draft = s.draft || { look: s.look, paint: s.paint, glow: s.glow, smoke: s.smoke };
     const mark = (sel, v) => document.querySelectorAll(sel).forEach((b) => b.classList.toggle('on', b.dataset.v === String(v)));
-    mark('[data-swatches] .swatch', s.paint);
+    mark('[data-swatches] .swatch', draft.paint);
     mark('[data-vibes] button', s.autoCycle ? '__none' : s.vibe);
     mark('[data-weathers] button', s.weather);
-    mark('[data-glows] .swatch', s.glow);
-    mark('[data-smokes] button', s.smoke);
+    mark('[data-glows] .swatch', draft.glow);
+    mark('[data-smokes] button', draft.smoke);
     mark('#seg-cycle button', s.autoCycle ? 'on' : 'off');
     mark('#seg-cam button', s.camera);
     mark('#seg-tilt button', s.tilt);
     mark('#mode-tabs button', s.mode);
-    const look = s.look || {};
+    const look = draft.look || {};
     mark('#car-list .car-btn', look.body);
     mark('#seg-kit button', look.kit || 0);
     mark('#seg-wing button', look.wing || 0);
@@ -314,8 +316,20 @@ export class UI {
     const body = BODIES.find((b) => b.key === look.body) || BODIES[0];
     // the truck doesn't take the bolt-on mods
     for (const id of ['#seg-kit', '#seg-wing', '#seg-pipes']) $(id).querySelectorAll('button').forEach((b) => (b.disabled = !!body.fixed));
-    const mods = (body.fixed ? 0 : (look.kit ? 1 : 0) + (look.wing ? 1 : 0) + (look.pipes ? 1 : 0)) + (look.camber ? 1 : 0);
-    $('#garage-sum').textContent = mods ? `${body.name} +${mods}` : body.name;
+    const equippedLook = s.look || {};
+    const equippedBody = BODIES.find((b) => b.key === equippedLook.body) || BODIES[0];
+    const mods = (equippedBody.fixed ? 0 : (equippedLook.kit ? 1 : 0) + (equippedLook.wing ? 1 : 0) + (equippedLook.pipes ? 1 : 0)) + (equippedLook.camber ? 1 : 0);
+    $('#garage-sum').textContent = mods ? `${equippedBody.name} +${mods}` : equippedBody.name;
+    const preview = $('#garage-preview');
+    if (preview) preview.textContent = `${body.name} preview`;
+    const total = draftUnlockCost(s, draft);
+    const totalEl = $('#garage-total');
+    if (totalEl) totalEl.textContent = `${total} screws`;
+    const buy = $('#btn-buy');
+    if (buy) {
+      buy.textContent = total ? `buy · ${total}` : 'equip';
+      buy.disabled = total > (s.screws || 0);
+    }
     mark('#track-list .track-btn', s.track);
     mark('#seg-diff button', s.difficulty);
     $('#vol-music').value = s.musicVol;

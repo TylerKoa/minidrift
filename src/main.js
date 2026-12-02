@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD } from './config.js';
-import { World } from './world.js?v=screw-glow-1';
+import { World } from './world.js?v=garage-draft-1';
 import { RaceWorld } from './raceworld.js';
 import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
 import { Race, ordinal, fmtTime } from './race.js';
@@ -19,8 +19,8 @@ import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
 import { AudioSystem } from './audio.js';
 import { Input } from './input.js?v=mobile-ui-1';
 import { DriftScore, tierFor } from './score.js?v=screws-1';
-import { UI } from './ui.js?v=camber-1';
-import { unlockId, unlockCost, isUnlocked, selectedUnlockIds } from './unlocks.js';
+import { UI } from './ui.js?v=garage-draft-1';
+import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=garage-draft-1';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
 import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
@@ -104,6 +104,47 @@ if (settings.look.kit && !isUnlocked(settings, unlockId('mod', `kit:${settings.l
 if (settings.look.wing && !isUnlocked(settings, unlockId('mod', `wing:${settings.look.wing}`))) settings.look.wing = 0;
 if (settings.look.pipes && !isUnlocked(settings, unlockId('mod', `pipes:${settings.look.pipes}`))) settings.look.pipes = 0;
 if (settings.look.camber && !isUnlocked(settings, unlockId('mod', `camber:${settings.look.camber}`))) settings.look.camber = 0;
+
+function syncUi() {
+  ui.sync(garageDraft ? { ...settings, draft: garageDraft } : settings);
+}
+
+function equippedDraft() {
+  return { look: { ...settings.look }, paint: settings.paint, glow: settings.glow, smoke: settings.smoke };
+}
+
+function applyDraftPreview() {
+  if (!car || !carTemplate || !garageDraft) return;
+  car.setLook(carTemplate, garageDraft.look);
+  car.setPaint((PAINTS.find((x) => x.key === garageDraft.paint) || PAINTS[0]).color);
+  car.setGlow(garageDraft.glow || 'off');
+}
+
+function buyDraft() {
+  if (!garageDraft) return;
+  const total = draftUnlockCost(settings, garageDraft);
+  if (settings.screws < total) {
+    ui.note(`need ${total} scrap screws for this build`);
+    audio.click();
+    syncUi();
+    return;
+  }
+  settings.screws -= total;
+  for (const id of draftUnlockIds(garageDraft)) if (unlockCost(id) > 0) settings.unlocked[id] = true;
+  settings.look = cleanLook(garageDraft.look);
+  settings.paint = garageDraft.paint;
+  settings.glow = garageDraft.glow;
+  settings.smoke = garageDraft.smoke;
+  saveSettings();
+  applyLook();
+  applyPaint();
+  garageDraft = equippedDraft();
+  audio.start();
+  audio.click();
+  ui.note(total ? 'dream car bought and equipped' : 'dream car equipped');
+  syncUi();
+  if (online.active && !onlineRace) online.setProfile(profile());
+}
 
 function tryUnlock(id, label) {
   if (isUnlocked(settings, id)) return true;
@@ -194,6 +235,7 @@ let onlineRace = false; // the current race is an online one
 let onlineMenu = false; // pause menu open during an online race (the race keeps going)
 let pendingGo = false; // the host said go before this machine finished building the track
 let garageOpen = false;
+let garageDraft = null;
 const garage = { angle: 2.4, pitch: 0, drag: false, idle: 0, px: 0, py: 0 };
 let state = 'loading'; // loading | title | play | pause | rebuilding
 let cruise = false;
@@ -236,7 +278,18 @@ const ui = new UI({
     startRace(settings.track);
   },
   onGarage: (on) => openGarage(on),
+  onBuyDraft: () => buyDraft(),
   onLook: (patch) => {
+    if (garageOpen && garageDraft) {
+      const before = garageDraft.look;
+      garageDraft.look = cleanLook({ ...garageDraft.look, ...patch });
+      audio.start();
+      audio.click();
+      applyDraftPreview();
+      syncUi();
+      if (garageDraft.look.pipes !== before.pipes) car.fireBoost(2, 0.9);
+      return;
+    }
     const next = cleanLook({ ...settings.look, ...patch });
     const checks = [];
     if (next.body !== settings.look.body) checks.push([unlockId('car', next.body), 'that car']);
@@ -244,14 +297,14 @@ const ui = new UI({
     if (next.wing !== settings.look.wing && next.wing) checks.push([unlockId('mod', `wing:${next.wing}`), next.wing === 2 ? 'XL wing' : 'spoiler']);
     if (next.pipes !== settings.look.pipes && next.pipes) checks.push([unlockId('mod', `pipes:${next.pipes}`), 'XL exhaust']);
     if (next.camber !== settings.look.camber && next.camber) checks.push([unlockId('mod', `camber:${next.camber}`), next.camber === 2 ? 'stance camber' : 'mild camber']);
-    for (const [id, label] of checks) if (!tryUnlock(id, label)) { ui.sync(settings); return; }
+    for (const [id, label] of checks) if (!tryUnlock(id, label)) { syncUi(); return; }
     const before = settings.look;
     settings.look = next;
     audio.start();
     audio.click();
     saveSettings();
     applyLook();
-    ui.sync(settings);
+    syncUi();
     // show off new pipes with a little burst of flame
     if (settings.look.pipes !== before.pipes) car.fireBoost(2, 0.9);
     if (online.active && !onlineRace) online.setProfile(profile());
@@ -272,7 +325,7 @@ const ui = new UI({
   onName: (name) => {
     settings.name = String(name || '').trim().slice(0, 14) || settings.name;
     saveSettings();
-    ui.sync(settings);
+    syncUi();
     if (online.active) online.setProfile(profile());
   },
   onBots: (on) => {
@@ -293,7 +346,7 @@ const ui = new UI({
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
     showRaceBest();
   },
   onTrack: (k) => {
@@ -302,7 +355,7 @@ const ui = new UI({
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
     showRaceBest();
   },
   onDifficulty: (k) => {
@@ -311,23 +364,31 @@ const ui = new UI({
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
     showRaceBest();
   },
-  onPaint: (key) => {
-    if (!tryUnlock(unlockId('paint', key), 'that paint')) { ui.sync(settings); return; }
+  onPaint: (key, inGarage) => {
+    if (garageOpen && garageDraft && inGarage) {
+      garageDraft.paint = key;
+      audio.start();
+      audio.click();
+      applyDraftPreview();
+      syncUi();
+      return;
+    }
+    if (!tryUnlock(unlockId('paint', key), 'that paint')) { syncUi(); return; }
     settings.paint = key;
     applyPaint();
     if (online.active && !onlineRace) online.setProfile(profile());
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
   },
   onVibe: (key) => {
     const v = VIBES.find((x) => x.key === key);
     if (!v) return;
-    if (!tryUnlock(unlockId('vibe', key), 'that vibe')) { ui.sync(settings); return; }
+    if (!tryUnlock(unlockId('vibe', key), 'that vibe')) { syncUi(); return; }
     settings.vibe = key;
     settings.autoCycle = false;
     skyT = v.t;
@@ -335,58 +396,74 @@ const ui = new UI({
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
   },
   onCycle: (on) => {
     settings.autoCycle = on;
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
   },
   onCamera: (mode) => {
     settings.camera = mode;
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
   },
   onTilt: (v) => {
     settings.tilt = v;
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
   },
   onMusicVol: (v) => {
     settings.musicVol = v;
     audio.setMusicVolume(v);
     saveSettings();
   },
-  onGlow: (key) => {
-    if (!tryUnlock(unlockId('glow', key), 'that underglow')) { ui.sync(settings); return; }
+  onGlow: (key, inGarage) => {
+    if (garageOpen && garageDraft && inGarage) {
+      garageDraft.glow = key;
+      audio.start();
+      audio.click();
+      applyDraftPreview();
+      syncUi();
+      return;
+    }
+    if (!tryUnlock(unlockId('glow', key), 'that underglow')) { syncUi(); return; }
     settings.glow = key;
     applyPaint();
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
   },
-  onSmoke: (key) => {
-    if (!tryUnlock(unlockId('smoke', key), 'that smoke')) { ui.sync(settings); return; }
+  onSmoke: (key, inGarage) => {
+    if (garageOpen && garageDraft && inGarage) {
+      garageDraft.smoke = key;
+      audio.start();
+      audio.click();
+      syncUi();
+      if (car) for (let i = 0; i < 6; i++) smoke.emit(key, car.x, car.y + 0.3, car.z, car.vx, car.vz, 0.6, sky.night);
+      return;
+    }
+    if (!tryUnlock(unlockId('smoke', key), 'that smoke')) { syncUi(); return; }
     settings.smoke = key;
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
     // little preview puff so you see the style right away
     if (car) for (let i = 0; i < 6; i++) smoke.emit(key, car.x, car.y + 0.3, car.z, car.vx, car.vz, 0.6, sky.night);
   },
   onWeather: (key) => {
-    if (!tryUnlock(unlockId('weather', key), 'that weather')) { ui.sync(settings); return; }
+    if (!tryUnlock(unlockId('weather', key), 'that weather')) { syncUi(); return; }
     settings.weather = key;
     weather.setMode(key, biomeKey());
     audio.start();
     audio.click();
     saveSettings();
-    ui.sync(settings);
+    syncUi();
   },
   onSfxVol: (v) => {
     settings.sfxVol = v;
@@ -394,7 +471,7 @@ const ui = new UI({
     saveSettings();
   },
 });
-ui.sync(settings);
+syncUi();
 showRaceBest();
 
 function showRaceBest() {
@@ -411,7 +488,7 @@ const online = new Online({
     if (st.host) {
       settings.track = st.settings.track;
       settings.difficulty = st.settings.difficulty;
-      ui.sync(settings);
+      syncUi();
     }
   },
   start: (cfg, joining) => startRace(cfg.track, cfg, joining),
@@ -653,8 +730,17 @@ function openGarage(on) {
   garageOpen = on;
   audio.start();
   audio.click();
+  if (on) {
+    garageDraft = equippedDraft();
+    applyDraftPreview();
+  } else {
+    garageDraft = null;
+    applyLook();
+    applyPaint();
+  }
   ui.show('title', !on && state === 'title');
   ui.showGarage(on);
+  syncUi();
   garage.idle = 0;
   if (on) garage.angle = 2.4;
 }
@@ -756,7 +842,7 @@ async function boot() {
   setTruckTemplate(truckRoot);
   ui.setBodyAvailable('truck', !!truckRoot);
   if (settings.look && settings.look.body === 'truck' && !truckRoot) settings.look.body = 'coupe';
-  ui.sync(settings);
+  syncUi();
 
   lib = new PropLibrary(propsRoot);
   carTemplate = carRoot ? carRoot.clone(true) : null;
@@ -799,12 +885,12 @@ async function boot() {
   const prev = lastRoom();
   if (prev && (room.length < 5 || prev.code === room)) {
     settings.mode = 'online';
-    ui.sync(settings);
+    syncUi();
     if (prev.role === 'host') createRoom(prev.code);
     else joinRoom(prev.code, true);
   } else if (room.length === 5) {
     settings.mode = 'online';
-    ui.sync(settings);
+    syncUi();
     document.getElementById('mp-code').value = room;
     joinRoom(room);
   }
@@ -875,7 +961,7 @@ function setPause(on) {
     if (on && state === 'play' && !onlineMenu) {
       onlineMenu = true;
       ui.show('pause', true);
-      ui.sync(settings);
+      syncUi();
     } else if (!on && onlineMenu) {
       onlineMenu = false;
       ui.show('pause', false);
@@ -887,7 +973,7 @@ function setPause(on) {
   if (on && state === 'play') {
     state = 'pause';
     ui.show('pause', true);
-    ui.sync(settings);
+    syncUi();
   } else if (!on && state === 'pause') {
     state = 'play';
     ui.show('pause', false);
@@ -1148,7 +1234,7 @@ async function quitToMenu() {
   applyWeather(0);
   placeCamera(1, true);
   ui.show('title', true);
-  ui.sync(settings);
+  syncUi();
   ui.updateLobby(online.active ? online._lobbyState() : null);
   showRaceBest();
   last = performance.now();
@@ -1548,7 +1634,7 @@ function handleActions() {
       const i = CAM_ORDER.indexOf(settings.camera);
       settings.camera = CAM_ORDER[(i + 1) % CAM_ORDER.length];
       ui.note(CAM_NAMES[settings.camera]);
-      ui.sync(settings);
+      syncUi();
       saveSettings();
     }
     if (input.take('hud') && state === 'play') {
@@ -1591,21 +1677,22 @@ function driveInput() {
     const me = race.player;
     return me.driver.drive(1 / 30, { racers: race.racers, self: me, traffic: world.traffic });
   }
+  if (cruise) {
+    // same autopilot as the title/menu drive; steering and braking still let the player take over
+    const ap = autopilot(14);
+    return {
+      throttle: raw.brake ? 0 : ap.throttle,
+      brake: raw.brake ? raw.brake : ap.brake,
+      steer: Math.abs(raw.steer) > 0.05 ? raw.steer : ap.steer,
+      handbrake: raw.handbrake,
+    };
+  }
   // touch: gas is automatic (eases off at a comfy speed) unless braking
   if (touchMode && !raw.brake && raw.throttle === 0) {
     if (race) raw.throttle = 1;
     else raw.throttle = car.speed < 21 ? 1 : car.drifting ? 0.7 : 0.25;
   }
-  if (!cruise) return raw;
-  const ap = autopilot(19);
-  // player input overrides the autopilot axis by axis
-  const touched = raw.throttle > 0 || raw.brake > 0;
-  return {
-    throttle: touched ? raw.throttle : ap.throttle,
-    brake: touched ? raw.brake : ap.brake,
-    steer: Math.abs(raw.steer) > 0.05 ? raw.steer : ap.steer,
-    handbrake: raw.handbrake,
-  };
+  return raw;
 }
 
 // one frame of race simulation (all racers); returns the player's hardest hit
