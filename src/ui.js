@@ -1,7 +1,7 @@
 // DOM side: title, HUD, pause menu, toasts and popups.
 
 import { PAINTS, VIBES } from './config.js';
-import { tierFor } from './score.js';
+import { tierFor } from './score.js?v=coins-visible-1';
 import { WEATHERS } from './weather.js';
 import { SMOKES } from './effects.js';
 

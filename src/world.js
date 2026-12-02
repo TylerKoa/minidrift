@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { ROAD, TERRAIN, BIOMES } from './config.js';
-import { Road } from './road.js';
+import { Road } from './road.js?v=coins-visible-1';
 import { Terrain } from './terrain.js';
 import { MeshBuilder } from './meshbuilder.js';
 import { Shapes } from './shapes.js';
@@ -81,10 +81,10 @@ export class World {
 
     // shared dynamic geometries
     this.coneGeo = lib.has('Cone') ? lib.geometry('Cone') : null;
-    this.coinGeo = new THREE.CylinderGeometry(0.62, 0.62, 0.14, 18).rotateX(Math.PI / 2);
+    this.coinGeo = new THREE.CylinderGeometry(0.75, 0.75, 0.16, 20).rotateX(Math.PI / 2);
     this.coinMat = new THREE.MeshStandardMaterial({
-      color: '#FFC83D', emissive: '#8A5A00', emissiveIntensity: 0.5,
-      metalness: 0.65, roughness: 0.24, flatShading: true,
+      color: '#FFD34D', emissive: '#B77900', emissiveIntensity: 0.85,
+      metalness: 0.35, roughness: 0.22, flatShading: true,
     });
     this.bladeGeo = lib.has('Windmill_Blades') ? lib.geometry('Windmill_Blades') : null;
     this.bladeOffset = new THREE.Vector3(0, 5.2, 0.9);
