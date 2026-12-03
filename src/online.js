@@ -9,8 +9,8 @@
 // and can change hands mid-race: a late joiner takes over a bot's seat, a bot keeps a dropped
 // player's seat warm, and a returning player gets their seat back.
 
-import { Room, PROTOCOL, MAX_PLAYERS, cleanCode } from './net.js?v=biome-fix-1';
-import { cleanLook, randomLook } from './carmodels.js?v=biome-fix-1';
+import { Room, PROTOCOL, MAX_PLAYERS, cleanCode } from './net.js?v=reverse-fix-1';
+import { cleanLook, randomLook } from './carmodels.js?v=reverse-fix-1';
 
 const SEND_HZ = 20;
 const DELAY = 110; // ms of interpolation buffer

@@ -1,7 +1,7 @@
 // Little heading-up mini map: the road ahead, color-coded by how tight each bend is,
 // plus cones and the car. Drawn on a 2D canvas in the HUD.
 
-import { ROAD } from './config.js?v=biome-fix-1';
+import { ROAD } from './config.js?v=reverse-fix-1';
 
 const INK = '#2b2a33';
 const ROAD_C = '#5b5870';

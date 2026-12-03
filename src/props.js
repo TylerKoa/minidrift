@@ -2,8 +2,8 @@
 // chunk with biome-specific colors baked into vertex colors (one draw call per chunk).
 
 import * as THREE from 'three';
-import { ROAD, TERRAIN, BIOMES } from './config.js?v=biome-fix-1';
-import { mulberry32, hashInts } from './noise.js?v=biome-fix-1';
+import { ROAD, TERRAIN, BIOMES } from './config.js?v=reverse-fix-1';
+import { mulberry32, hashInts } from './noise.js?v=reverse-fix-1';
 
 const cleanName = (n) => (n || '').replace(/\.\d+$/, '');
 

@@ -2,7 +2,7 @@
 // The first player online becomes the hub (a fixed public PeerJS id); everyone else joins
 // that hub. The host relays car states. This is MMO-style drop-in cruising, not a race.
 
-import { Room } from './net.js?v=biome-fix-1';
+import { Room } from './net.js?v=reverse-fix-1';
 
 export const QUICKPLAY_SEED = 20261202;
 const CODE = 'QPLAY';

@@ -6,9 +6,9 @@
 // travel, so steering into the corner deepens the angle and steering out of it straightens up.
 
 import * as THREE from 'three';
-import { ROAD } from './config.js?v=biome-fix-1';
-import { clamp, approach, damp, wrapAngle } from './noise.js?v=biome-fix-1';
-import { buildCarModel, DEFAULT_LOOK } from './carmodels.js?v=biome-fix-1';
+import { ROAD } from './config.js?v=reverse-fix-1';
+import { clamp, approach, damp, wrapAngle } from './noise.js?v=reverse-fix-1';
+import { buildCarModel, DEFAULT_LOOK } from './carmodels.js?v=reverse-fix-1';
 
 export const CAR = {
   wheelBase: 1.08,
@@ -617,7 +617,7 @@ export class Car {
     if (vF > topSpeed) aF -= (vF - topSpeed) * (boosting ? 1.5 : 1.1);
     if (!this.airborne) aF -= 9.8 * this.slopeF * 0.75;
     const vFn = vF + aF * dt;
-    if (thr === 0 && !boosting && Math.sign(vFn) !== Math.sign(vF) && Math.abs(vF) < 1.2) vF = 0;
+    if (thr === 0 && brk === 0 && !boosting && Math.sign(vFn) !== Math.sign(vF) && Math.abs(vF) < 1.2) vF = 0;
     else vF = vFn;
 
     // lateral grip (part of the lost sideways speed is kept as forward speed while drifting)

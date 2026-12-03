@@ -1,7 +1,7 @@
 // Drift chains: points build while sliding, the multiplier grows with drift time, and a chain
 // banks after a short calm. Leaving the road or bonking something drops the chain.
 
-import { DRIFT_TIERS, ROAD } from './config.js?v=biome-fix-1';
+import { DRIFT_TIERS, ROAD } from './config.js?v=reverse-fix-1';
 
 export function tierFor(points) {
   let w = DRIFT_TIERS[0];

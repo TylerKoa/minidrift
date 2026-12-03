@@ -2,14 +2,14 @@
 // knockable cones, spinning windmills and the water plane.
 
 import * as THREE from 'three';
-import { ROAD, TERRAIN, BIOMES } from './config.js?v=biome-fix-1';
-import { Road } from './road.js?v=biome-fix-1';
+import { ROAD, TERRAIN, BIOMES } from './config.js?v=reverse-fix-1';
+import { Road } from './road.js?v=reverse-fix-1';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { Terrain } from './terrain.js?v=biome-fix-1';
-import { MeshBuilder } from './meshbuilder.js?v=biome-fix-1';
-import { Shapes } from './shapes.js?v=biome-fix-1';
-import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js?v=biome-fix-1';
-import { mulberry32, hashInts, clamp } from './noise.js?v=biome-fix-1';
+import { Terrain } from './terrain.js?v=reverse-fix-1';
+import { MeshBuilder } from './meshbuilder.js?v=reverse-fix-1';
+import { Shapes } from './shapes.js?v=reverse-fix-1';
+import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js?v=reverse-fix-1';
+import { mulberry32, hashInts, clamp } from './noise.js?v=reverse-fix-1';
 
 const CELL = 8;
 

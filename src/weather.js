@@ -3,7 +3,7 @@
 // Other systems read `weather.v` (overcast, rain, snow, fog, wet, cover, grip, wind, flash).
 
 import * as THREE from 'three';
-import { damp } from './noise.js?v=biome-fix-1';
+import { damp } from './noise.js?v=reverse-fix-1';
 
 export const WEATHERS = [
   { key: 'auto', name: 'auto' },
