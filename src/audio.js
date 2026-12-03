@@ -1,7 +1,7 @@
 // All sound is synthesized live with WebAudio: tiny buzzy engine, tire squeal, wind, gravel,
 // little UI blips, and a generative lofi radio (jazzy chords, soft drums, vinyl crackle).
 
-import { clamp } from './noise.js?v=reverse-fix-1';
+import { clamp } from './noise.js';
 
 const mtof = (m) => 440 * Math.pow(2, (m - 69) / 12);
 

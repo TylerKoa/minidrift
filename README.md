@@ -43,6 +43,15 @@ A tiny, chill low-poly drifting game that runs in your browser. Cruise an endles
 
 WASD or the arrow keys drive. Space drifts (in a race, a long drift charges a turbo that fires when you straighten out, and tapping space off a ramp does a trick). T turns on cruise (endless only). C changes the camera. M toggles the radio. R puts you back on the road. Esc opens the menu.
 
+## Editing this repo
+
+- No build step. `index.html` plus plain ES modules in `src/`, three.js vendored in `vendor/three`. GitHub Pages serves `main` as it is.
+- **Do not put `?v=...` tags on imports, the stylesheet or the `main.js` tag.** The loader at the top of `index.html` stamps every file with the page's own deploy time, so one deploy is always one consistent set of files. Hand-typed tags used to leave browsers running a new `index.html` with an old cached `ui.js`, which froze the game on the loading screen, and two different tags on one file loaded it twice (that broke the Mini Pickup).
+- A new file in `src/` needs nothing special. Write `import { X } from './x.js'`.
+- If the game fails before the title screen it reloads itself clean once, then shows a card with a reload button. `window.mdBoot` (in `index.html`) is that loader. `main.js` calls `mdBoot.ready()` when the title screen is up and `mdBoot.fail(err)` if the start fails. Keep both calls.
+- Bump the version text in `index.html` (`#loading-version`) and `GAME_VERSION` in `src/main.js` together.
+- To test, serve the folder over HTTP (any static server) and open it. Opening `index.html` as a file does not work.
+
 ## Credits
 
 - Built with [three.js](https://threejs.org) (MIT license, see `vendor/three/LICENSE`)

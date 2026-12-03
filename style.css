@@ -375,11 +375,52 @@ input[type='range']::-moz-range-thumb {
   background: var(--coral);
   transition: width 0.2s;
 }
+.load-stuck {
+  display: block;
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.load-stuck.hidden {
+  display: none;
+}
+.err-card {
+  max-width: min(460px, 86vw);
+}
+.err-title {
+  display: block;
+  margin-top: 16px;
+  font-size: 18px;
+  font-weight: 700;
+}
+.err-help {
+  margin: 6px 0 14px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+}
 #error pre {
+  margin: 14px 0 0;
+  padding: 8px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  background: var(--cream2);
   white-space: pre-wrap;
-  font-size: 12px;
-  max-height: 50vh;
+  word-break: break-word;
+  font-size: 11px;
+  max-height: 24vh;
   overflow: auto;
+}
+#error pre:empty {
+  display: none;
 }
 
 /* ---------- HUD ---------- */

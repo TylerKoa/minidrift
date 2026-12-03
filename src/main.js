@@ -2,33 +2,38 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD, GOOGLE_CLIENT_ID } from './config.js?v=reverse-fix-1';
-import { World } from './world.js?v=reverse-fix-1';
-import { RaceWorld } from './raceworld.js?v=reverse-fix-1';
-import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js?v=reverse-fix-1';
-import { Race, ordinal, fmtTime } from './race.js?v=reverse-fix-1';
-import { Online, lastRoom } from './online.js?v=reverse-fix-1';
-import { Quickplay, QUICKPLAY_SEED } from './quickplay.js?v=reverse-fix-1';
-import { seatChange, resumeRace } from './seats.js?v=reverse-fix-1';
-import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js?v=reverse-fix-1';
-import { cleanCode } from './net.js?v=reverse-fix-1';
-import { PropLibrary } from './props.js?v=reverse-fix-1';
-import { Car, BOOST_COLORS, carSnow } from './car.js?v=reverse-fix-1';
-import { Sky } from './sky.js?v=reverse-fix-1';
-import { Post } from './post.js?v=reverse-fix-1';
-import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js?v=reverse-fix-1';
-import { AudioSystem } from './audio.js?v=reverse-fix-1';
-import { Input } from './input.js?v=reverse-fix-1';
-import { DriftScore, tierFor } from './score.js?v=reverse-fix-1';
-import { UI } from './ui.js?v=reverse-fix-1';
-import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js?v=reverse-fix-1';
-import { Weather } from './weather.js?v=reverse-fix-1';
-import { MiniMap } from './minimap.js?v=reverse-fix-1';
-import { clamp, damp, dampAngle, wrapAngle } from './noise.js?v=reverse-fix-1';
+import { BIOMES, PAINTS, VIBES, TERRAIN, ROAD, GOOGLE_CLIENT_ID } from './config.js';
+import { World } from './world.js';
+import { RaceWorld } from './raceworld.js';
+import { TRACKS, DIFFICULTIES, RIVALS } from './tracks.js';
+import { Race, ordinal, fmtTime } from './race.js';
+import { Online, lastRoom } from './online.js';
+import { Quickplay, QUICKPLAY_SEED } from './quickplay.js';
+import { seatChange, resumeRace } from './seats.js';
+import { cleanLook, randomLook, DEFAULT_LOOK, setTruckTemplate } from './carmodels.js';
+import { cleanCode } from './net.js';
+import { PropLibrary } from './props.js';
+import { Car, BOOST_COLORS, carSnow } from './car.js';
+import { Sky } from './sky.js';
+import { Post } from './post.js';
+import { Skids, Puffs, Sparks, DriftSmoke } from './effects.js';
+import { AudioSystem } from './audio.js';
+import { Input } from './input.js';
+import { DriftScore, tierFor } from './score.js';
+import { UI } from './ui.js';
+import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js';
+import { Weather } from './weather.js';
+import { MiniMap } from './minimap.js';
+import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.8.3';
+const GAME_VERSION = 'v1.8.4';
+// The loader in index.html stamps every file with one build id (never add ?v= tags to imports).
+// BUILD is that id, read off this file's own address, and goes on the models so they match the code.
+const mdBoot = window.mdBoot || null;
+const BUILD = new URL(import.meta.url).searchParams.get('v') || '';
+const stamped = (url) => (BUILD ? `${url}?v=${BUILD}` : url);
 const SETTINGS_KEY = 'minidrift.settings';
 const BEST_KEY = 'minidrift.best';
 const RACE_BEST_KEY = 'minidrift.raceBest';
@@ -1060,9 +1065,9 @@ let cloudMat = null;
 async function boot() {
   ui.setLoading(0.04);
   const [carRoot, truckRoot, propsRoot] = await Promise.all([
-    loadGLB('./assets/models/car.glb'),
-    loadGLB('./assets/models/truck.glb'),
-    loadGLB('./assets/models/props.glb'),
+    loadGLB(stamped('./assets/models/car.glb')),
+    loadGLB(stamped('./assets/models/truck.glb')),
+    loadGLB(stamped('./assets/models/props.glb')),
   ]);
   ui.setLoading(0.2);
   setTruckTemplate(truckRoot);
@@ -1103,6 +1108,7 @@ async function boot() {
   state = 'title';
   ui.hideLoading();
   ui.show('title', true);
+  if (mdBoot) mdBoot.ready();
   last = performance.now();
   requestAnimationFrame(loop);
 
@@ -2217,13 +2223,21 @@ window.addEventListener('resize', () => {
   camera.updateProjectionMatrix();
 });
 
-window.addEventListener('error', (e) => {
-  if (state === 'loading') ui.showError(String(e.message || e));
-});
+// A failed start goes to the loader in index.html: it retries once with a clean reload, then shows
+// a card with a reload button. (It also catches errors thrown before this line is ever reached.)
+function bootFailed(err) {
+  if (mdBoot) mdBoot.fail(err);
+  else ui.showError(err && err.stack ? err.stack : String(err));
+}
+if (!mdBoot) {
+  window.addEventListener('error', (e) => {
+    if (state === 'loading') bootFailed(e.error || e.message || e);
+  });
+}
 
 boot().catch((err) => {
   console.error(err);
-  ui.showError(err && err.stack ? err.stack : String(err));
+  bootFailed(err);
 });
 
 // handy for debugging from the console

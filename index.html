@@ -18,14 +18,206 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="Mini Drift" />
-    <link rel="stylesheet" href="./style.css?v=pro-cruise-1" />
-    <script type="importmap">
-      {
-        "imports": {
-          "three": "./vendor/three/build/three.module.js",
-          "three/addons/": "./vendor/three/addons/"
+    <!--
+      HOW THE GAME LOADS (read this before adding a version tag anywhere)
+
+      Every game file (style.css, every src/*.js, the models) is loaded with ONE stamp, and the stamp is
+      this page's own deploy time. A new deploy changes it for all files at once, so a browser can never
+      run a new index.html with an old cached ui.js (that froze the game on "building a tiny world").
+
+      Rules:
+      - Do NOT write ?v=something on imports, on the stylesheet or on the main.js tag. Nothing is bumped
+        by hand. Plain  import { X } from './x.js'  is correct.
+      - Two different tags on one file load it twice as two separate modules (that broke the pickup).
+      - A new file in src/ needs nothing: it is picked up by itself. Adding it to MODULES is tidy.
+      - If the game fails before the title screen, it reloads itself clean once, then shows a card with
+        a reload button. window.mdBoot is that loader (build, ready, fail, reload).
+    -->
+    <script>
+      (function () {
+        var MODULES = ['audio', 'bots', 'car', 'carmodels', 'config', 'effects', 'input', 'main', 'meshbuilder',
+          'minimap', 'net', 'netconfig', 'noise', 'online', 'post', 'props', 'quickplay', 'race', 'raceworld',
+          'road', 'score', 'seats', 'shapes', 'sky', 'terrain', 'track', 'tracks', 'ui', 'unlocks', 'weather',
+          'world'];
+        var MOD_KEY = 'minidrift.modules';
+        var HEAL_KEY = 'minidrift.healed';
+        var SPEC = /^[\w-]+\.js(\?[\w=.&-]*)?$/;
+        var doc = document;
+
+        // The stamp: the server's Last-Modified for this page. GitHub Pages sets it on every deploy.
+        // The local dev server sends none, so the browser reports "now" and every load is fresh.
+        var stamp = String(doc.lastModified || '').replace(/\D/g, '') || String(Date.now());
+        var fresh = '';
+        try {
+          fresh = new URLSearchParams(location.search).get('fresh') || '';
+        } catch (e) {}
+        if (fresh) stamp += '-' + fresh.replace(/[^a-z0-9]/gi, '').slice(-12);
+
+        // Files seen on earlier visits (a module nobody listed, or a hand-typed ?v= tag) get the stamp too.
+        var learned = [];
+        try {
+          learned = JSON.parse(localStorage.getItem(MOD_KEY) || '[]');
+          if (!Array.isArray(learned)) learned = [];
+        } catch (e) {
+          learned = [];
         }
-      }
+
+        var imports = { three: './vendor/three/build/three.module.js', 'three/addons/': './vendor/three/addons/' };
+        function add(spec) {
+          if (typeof spec !== 'string' || !SPEC.test(spec)) return;
+          imports['./src/' + spec] = './src/' + spec.split('?')[0] + '?v=' + stamp;
+        }
+        var i;
+        for (i = 0; i < MODULES.length; i++) add(MODULES[i] + '.js');
+        for (i = 0; i < learned.length; i++) add(learned[i]);
+
+        doc.write('<script type="importmap">' + JSON.stringify({ imports: imports }) + '<\/script>');
+        doc.write('<link rel="stylesheet" href="./style.css?v=' + stamp + '" />');
+
+        var booted = false;
+        var failed = false;
+        var stuckTimer = 0;
+
+        function reload() {
+          var url;
+          try {
+            url = new URL(location.href);
+            url.searchParams.set('fresh', Date.now().toString(36));
+            location.replace(url.href);
+          } catch (e) {
+            location.reload();
+          }
+        }
+
+        function text(err) {
+          if (!err) return 'unknown error';
+          if (typeof err === 'string') return err;
+          return String(err.stack || err.message || err);
+        }
+
+        function showCard(msg) {
+          var card = doc.getElementById('error');
+          if (!card) return;
+          var webgl = /webgl/i.test(msg);
+          var help = doc.getElementById('error-help');
+          var title = doc.getElementById('error-title');
+          var detail = doc.getElementById('error-text');
+          var btn = doc.getElementById('error-reload');
+          if (title) title.textContent = webgl ? '3D graphics would not start' : 'the game did not load';
+          if (help) {
+            help.textContent = webgl
+              ? 'This browser could not start WebGL. Turn on hardware acceleration in the browser settings, or open the game in another browser.'
+              : 'A clean reload usually fixes this.';
+          }
+          if (detail) detail.textContent = msg;
+          if (btn) btn.onclick = reload;
+          card.classList.remove('hidden');
+        }
+
+        function fail(err) {
+          if (booted || failed) return;
+          failed = true;
+          clearTimeout(stuckTimer);
+          var msg = text(err);
+          try {
+            console.error('[mini drift] did not load:', err);
+          } catch (e) {}
+          // one automatic clean retry, at most once a minute per tab, never for a WebGL problem
+          var now = Date.now();
+          var last = now;
+          try {
+            last = Number(sessionStorage.getItem(HEAL_KEY)) || 0;
+          } catch (e) {}
+          if (!/webgl/i.test(msg) && now - last > 60000) {
+            try {
+              sessionStorage.setItem(HEAL_KEY, String(now));
+              reload();
+              return;
+            } catch (e) {}
+          }
+          if (doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', function () { showCard(msg); });
+          else showCard(msg);
+        }
+
+        // remember which src/ files this run really loaded, so the next visit stamps all of them
+        function learn() {
+          try {
+            var base = new URL('./src/', doc.baseURI).href;
+            var seen = {};
+            var out = [];
+            var odd = [];
+            var list = performance.getEntriesByType('resource');
+            var k;
+            for (k = 0; k < learned.length; k++) {
+              // keep hand-typed tags from before: once mapped they no longer show up as themselves
+              if (typeof learned[k] === 'string' && SPEC.test(learned[k]) && learned[k].indexOf('?') > 0 && !seen[learned[k]]) {
+                seen[learned[k]] = 1;
+                out.push(learned[k]);
+              }
+            }
+            for (k = 0; k < list.length; k++) {
+              var name = list[k].name;
+              if (name.indexOf(base) !== 0) continue;
+              var raw = name.slice(base.length);
+              var spec = raw.replace('?v=' + stamp, '');
+              if (spec === raw) odd.push(raw);
+              if (SPEC.test(spec) && !seen[spec]) {
+                seen[spec] = 1;
+                out.push(spec);
+              }
+            }
+            if (out.length) localStorage.setItem(MOD_KEY, JSON.stringify(out.slice(-160)));
+            if (odd.length) {
+              console.warn('[mini drift] loaded without the build stamp: ' + odd.join(', ') +
+                '. Remove any ?v= tag from its import (index.html stamps every file by itself).');
+            }
+          } catch (e) {}
+        }
+
+        function ready() {
+          if (booted) return;
+          booted = true;
+          clearTimeout(stuckTimer);
+          learn();
+          // drop the one-off ?fresh= from the address bar, keep everything else (room codes etc.)
+          try {
+            var url = new URL(location.href);
+            if (url.searchParams.has('fresh')) {
+              url.searchParams.delete('fresh');
+              history.replaceState(history.state, '', url.href);
+            }
+          } catch (e) {}
+        }
+
+        function start() {
+          var s = doc.createElement('script');
+          s.type = 'module';
+          s.src = './src/main.js?v=' + stamp;
+          s.onerror = function () {
+            fail('A game file did not download (' + (navigator.onLine === false ? 'you look offline' : 'network or server hiccup') + ').');
+          };
+          doc.body.appendChild(s);
+          var stuck = doc.getElementById('load-stuck');
+          if (stuck) {
+            stuck.onclick = reload;
+            stuckTimer = setTimeout(function () {
+              if (!booted && !failed) stuck.classList.remove('hidden');
+            }, 20000);
+          }
+        }
+
+        // A module that fails to link or throws while it starts up never reaches its own error handling,
+        // so it is caught here. Errors from other origins (extensions) are ignored.
+        window.addEventListener('error', function (e) {
+          if (booted || failed || !e) return;
+          if (e.message === 'Script error.') return;
+          if (e.filename && e.filename.indexOf(location.origin) !== 0) return;
+          if (!e.error && !e.message) return;
+          fail(e.error || e.message);
+        });
+
+        window.mdBoot = { build: stamp, ready: ready, fail: fail, reload: reload, start: start };
+      })();
     </script>
   </head>
   <body>
@@ -36,7 +228,8 @@
         <div class="logo small"><span class="l1">mini</span><span class="l2">drift</span></div>
         <div class="load-text">building a tiny world<span class="dots"><i>.</i><i>.</i><i>.</i></span></div>
         <div class="load-bar"><i id="load-fill"></i></div>
-        <div class="load-version" id="loading-version">v1.8.3</div>
+        <div class="load-version" id="loading-version">v1.8.4</div>
+        <button id="load-stuck" class="load-stuck hidden" type="button">taking too long? reload</button>
       </div>
     </div>
 
@@ -367,8 +560,19 @@
       </div>
     </div>
 
-    <div id="error" class="screen hidden"><div class="load-card"><b>Something went wrong.</b><pre id="error-text"></pre></div></div>
+    <div id="error" class="screen hidden">
+      <div class="load-card err-card">
+        <div class="logo small"><span class="l1">mini</span><span class="l2">drift</span></div>
+        <b class="err-title" id="error-title">the game did not load</b>
+        <p class="err-help" id="error-help">A clean reload usually fixes this.</p>
+        <button id="error-reload" class="btn" type="button">reload game</button>
+        <pre id="error-text"></pre>
+      </div>
+    </div>
 
-    <script type="module" src="./src/main.js?v=biome-trim-1"></script>
+    <!-- starts src/main.js with the build stamp (see the loader in the head) -->
+    <script>
+      mdBoot.start();
+    </script>
   </body>
 </html>

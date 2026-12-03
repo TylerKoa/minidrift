@@ -4,7 +4,7 @@
 //
 // For local testing, ?net=local swaps WebRTC for a BroadcastChannel between tabs.
 
-import { ICE_SERVERS } from './netconfig.js?v=reverse-fix-1';
+import { ICE_SERVERS } from './netconfig.js';
 
 export const PROTOCOL = 3;
 const PREFIX = 'minidrift-v1-';

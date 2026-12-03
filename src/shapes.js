@@ -2,7 +2,7 @@
 // Faces are wound outward from a reference point, so any convex shape comes out right.
 
 import * as THREE from 'three';
-import { MeshBuilder } from './meshbuilder.js?v=reverse-fix-1';
+import { MeshBuilder } from './meshbuilder.js';
 
 const _c = new THREE.Color();
 

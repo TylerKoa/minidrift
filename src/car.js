@@ -6,9 +6,9 @@
 // travel, so steering into the corner deepens the angle and steering out of it straightens up.
 
 import * as THREE from 'three';
-import { ROAD } from './config.js?v=reverse-fix-1';
-import { clamp, approach, damp, wrapAngle } from './noise.js?v=reverse-fix-1';
-import { buildCarModel, DEFAULT_LOOK } from './carmodels.js?v=reverse-fix-1';
+import { ROAD } from './config.js';
+import { clamp, approach, damp, wrapAngle } from './noise.js';
+import { buildCarModel, DEFAULT_LOOK } from './carmodels.js';
 
 export const CAR = {
   wheelBase: 1.08,
