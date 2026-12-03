@@ -29,7 +29,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.8.6';
+const GAME_VERSION = 'v1.9.0';
 // The loader in index.html stamps every file with one build id (never add ?v= tags to imports).
 // BUILD is that id, read off this file's own address, and goes on the models so they match the code.
 const mdBoot = window.mdBoot || null;
@@ -46,6 +46,7 @@ const DEFAULTS = {
   mode: 'endless', track: 'woods', difficulty: 'normal', name: '',
   look: { ...DEFAULT_LOOK },
   glow: 'off', smoke: 'cloud',
+  stunts: true, // toy room loops & jumps
   screws: 0, unlocked: {}, achievements: {}, account: null,
 };
 function loadSettings() {
@@ -471,6 +472,16 @@ const ui = new UI({
   },
   onCycle: (on) => {
     settings.autoCycle = on;
+    audio.click();
+    saveSettings();
+    syncUi();
+  },
+  onStunts: (on) => {
+    settings.stunts = on;
+    if (world && world.setStunts) {
+      world.cancelLoop(car);
+      world.setStunts(on);
+    }
     audio.click();
     saveSettings();
     syncUi();
@@ -1049,6 +1060,7 @@ async function buildAround(x, z, idx, p0, p1) {
 
 function makeWorld(seed) {
   world = new World(scene, seed, lib);
+  world.setStunts(settings.stunts !== false);
   const startIdx = world.road.indexAtZ(-150);
   car.resetTo(world.road, startIdx);
   car.step(STEP, { throttle: 0, brake: 0, steer: 0, handbrake: false }, world);
@@ -1591,6 +1603,7 @@ function placeCamera(dt, snap = false) {
   const phi = Math.atan2(car.vx, car.vz);
   let yawT = car.yaw;
   if (speed > 2.5 && car.vF > 0) yawT = car.yaw + wrapAngle(phi - car.yaw) * 0.62;
+  if (car.loopRide) yawT = car.loopRide.lp.base.h;
   cam.yaw = snap ? yawT : dampAngle(cam.yaw, yawT, car.drifting ? 3.2 : 4.2, dt);
 
   let fovT;
@@ -1627,6 +1640,13 @@ function placeCamera(dt, snap = false) {
     if (car.boost > 0) fovT += settings.camera === 'far' ? 2 : 5;
     band = c.band;
     tilt = c.tilt[settings.tilt] ?? c.tilt[1];
+    if (car.loopRide) {
+      // swing out to the side so the whole loop is in view
+      const lp = car.loopRide.lp;
+      _desired.copy(lp.cam);
+      _lookT.set(lp.base.x, lp.base.y + lp.R * 0.85, lp.base.z).lerp(car.root.position, 0.25);
+      fovT = 54;
+    }
   }
 
   // keep the camera above the ground
@@ -1853,6 +1873,7 @@ let last = performance.now();
 let acc = 0;
 const carHits = [];
 const IDLE = { throttle: 0, brake: 0, steer: 0, handbrake: false };
+const toyEvents = []; // 'boost' | 'loop' | 'loopdone' from the toy room track
 
 function handleActions() {
   if (input.take('blur') && state === 'play' && !onlineRace) setPause(true);
@@ -2035,11 +2056,19 @@ function loop(now) {
     acc += dt;
     let n = 0;
     while (acc >= STEP && n < 12) {
-      car.step(STEP, inp, world);
-      impact = Math.max(impact, world.collideCar(car));
-      if (world.takeBreaks) breaks.push(...world.takeBreaks());
-      cones += world.hitCones(car);
-      screws += world.checkScrews(car);
+      if (car.loopRide) {
+        // toy room loop: the car rides the loop on rails
+        if (world.rideLoop(car, STEP)) toyEvents.push('loopdone');
+        world.road.query(car.x, car.z, car.q);
+      } else {
+        car.step(STEP, inp, world);
+        impact = Math.max(impact, world.collideCar(car));
+        if (world.takeBreaks) breaks.push(...world.takeBreaks());
+        cones += world.hitCones(car);
+        screws += world.checkScrews(car);
+        const t = world.toyTriggers ? world.toyTriggers(car) : null;
+        if (t) toyEvents.push(t);
+      }
       acc -= STEP;
       n++;
     }
@@ -2066,7 +2095,16 @@ function loop(now) {
     }
     for (let i = 0; i < cones; i++) audio.tok();
     if (screws) { settings.screws += screws; saveSettings(); audio.tok(); }
+    for (const t of toyEvents) {
+      if (t === 'loop') audio.boost(1);
+      else if (t === 'loopdone') {
+        audio.land();
+        ui.popup('loop!', '+300', 'best');
+        score.total += 300;
+      }
+    }
   }
+  toyEvents.length = 0;
   carEvents();
   if (state === 'play' && race) {
     raceEvents();
@@ -2107,6 +2145,9 @@ function loop(now) {
         ui.popup('cone', `+${e.points}`, 'small');
       } else if (e.type === 'screw') {
         ui.popup('scrap screw', `+${e.points}`, 'small');
+      } else if (e.type === 'block') {
+        ui.popup('blocks!', `+${e.points}`, 'small');
+        audio.tok();
       } else if (e.type === 'break') {
         ui.popup(e.kind, `${e.points}`, 'fail');
         audio.oops();
@@ -2117,7 +2158,8 @@ function loop(now) {
     if (bi !== biomeShown) {
       biomeShown = bi;
       minimap.setBiomeColor(BIOMES[bi].grass[2]);
-      ui.toast(BIOMES[bi].name);
+      if (BIOMES[bi].key === 'toyroom') ui.toast(BIOMES[bi].name, settings.stunts !== false ? 'loops & jumps ahead · turn them off in settings' : "you're a tiny toy car now");
+      else ui.toast(BIOMES[bi].name);
       unlockBiomeAchievement(bi);
     }
 
@@ -2148,6 +2190,9 @@ function loop(now) {
     skyT = (skyT + dt / DAY_LENGTH) % 1;
     sky.setTime(skyT);
   }
+  const indoor = !race && world.indoor ? world.indoor(camera.position.x, camera.position.z) : 0;
+  weather.indoor = indoor;
+  sky.setIndoor(indoor);
   weather.update(dt, camera.position, biomeKey());
   applyWeather(dt);
   const gloom = Math.max(sky.night, weather.v.overcast * 0.55);

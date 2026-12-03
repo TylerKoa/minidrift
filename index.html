@@ -37,7 +37,7 @@
       (function () {
         var MODULES = ['audio', 'bots', 'car', 'carmodels', 'config', 'effects', 'input', 'main', 'meshbuilder',
           'minimap', 'net', 'netconfig', 'noise', 'online', 'post', 'prodrift', 'props', 'quickplay', 'race', 'raceworld',
-          'road', 'score', 'seats', 'shapes', 'sky', 'terrain', 'track', 'tracks', 'ui', 'unlocks', 'weather',
+          'road', 'score', 'seats', 'shapes', 'sky', 'terrain', 'toyroom', 'track', 'tracks', 'ui', 'unlocks', 'weather',
           'world'];
         var MOD_KEY = 'minidrift.modules';
         var HEAL_KEY = 'minidrift.healed';
@@ -228,7 +228,7 @@
         <div class="logo small"><span class="l1">mini</span><span class="l2">drift</span></div>
         <div class="load-text">building a tiny world<span class="dots"><i>.</i><i>.</i><i>.</i></span></div>
         <div class="load-bar"><i id="load-fill"></i></div>
-        <div class="load-version" id="loading-version">v1.8.6</div>
+        <div class="load-version" id="loading-version">v1.9.0</div>
         <button id="load-stuck" class="load-stuck hidden" type="button">taking too long? reload</button>
       </div>
     </div>
@@ -476,6 +476,13 @@
                 <button data-v="on">on</button>
               </div>
             </div>
+          <div class="opt">
+              <span class="lbl">loops &amp; jumps</span>
+              <div class="seg" id="seg-stunts">
+                <button data-v="off">off</button>
+                <button data-v="on">on</button>
+              </div>
+            </div>
         </div>
         <div class="tab-panel hidden" data-panel="achievements">
           <div class="ach-head"><span>biome explorer</span><b id="ach-count">0/11</b></div>
@@ -515,7 +522,7 @@
             </div>
           <div class="opt">
               <span class="lbl">game version</span>
-              <button id="btn-update" class="btn small">update game · v1.8.3</button>
+              <button id="btn-update" class="btn small">update game · v1.9.0</button>
             </div>
         </div>
         <div class="pause-foot">

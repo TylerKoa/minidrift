@@ -33,7 +33,8 @@ A tiny, chill low-poly drifting game that runs in your browser. Cruise an endles
 ### Endless drive
 
 - An endless road with sweepers and tight hairpins (no jumps, it's a chill drive), and a new road every time. Drifting here is smooth: no hop, no turbo
-- Five areas that blend into each other: Clover Meadow, Sakura Hills, Maple Ridge, Frosty Pass, Lavender Coast
+- Areas that blend into each other: Clover Meadow, Sakura Hills, Maple Ridge, Frosty Pass, Lavender Coast and more
+- **Toy Room**: right after Clover Meadow the road drives through the front door of a giant house into a kid's bedroom, and you're a tiny die-cast car. The road turns into an orange plastic toy track with blue joints, running past a bed, bookshelf, toy chest, alphabet blocks, crayons, a rocket, a teddy and more. Toy blocks are worth points when you knock them over. With **loops & jumps** on (settings, world tab, on by default) the track also gets full loops, orange kicker jumps and spinning tire boosters. Turn it off for a chill drive
 - Drift chains with a multiplier, cones to knock over, and scrap screws in small lines and curve arcs to collect for garage unlocks
 - Weather: clear, rain, storm, snow (it sticks, and your wheels leave tracks), fog, or auto
 - Times of day, three camera modes, tilt-shift miniature look, a generative lofi radio
@@ -47,10 +48,11 @@ WASD or the arrow keys drive. Space drifts (in a race, a long drift charges a tu
 
 - No build step. `index.html` plus plain ES modules in `src/`, three.js vendored in `vendor/three`. GitHub Pages serves `main` as it is.
 - **Do not put `?v=...` tags on imports, the stylesheet or the `main.js` tag.** The loader at the top of `index.html` stamps every file with the page's own deploy time, so one deploy is always one consistent set of files. Hand-typed tags used to leave browsers running a new `index.html` with an old cached `ui.js`, which froze the game on the loading screen, and two different tags on one file loaded it twice (that broke the Mini Pickup).
-- A new file in `src/` needs nothing special. Write `import { X } from './x.js'`.
+- A new file in `src/`: write `import { X } from './x.js'` and add its name to the `MODULES` list at the top of `index.html` so it gets the build stamp on the first visit too.
 - If the game fails before the title screen it reloads itself clean once, then shows a card with a reload button. `window.mdBoot` (in `index.html`) is that loader. `main.js` calls `mdBoot.ready()` when the title screen is up and `mdBoot.fail(err)` if the start fails. Keep both calls.
 - Bump the version text in `index.html` (`#loading-version`) and `GAME_VERSION` in `src/main.js` together.
 - To test, serve the folder over HTTP (any static server) and open it. Opening `index.html` as a file does not work.
+- **The Toy Room lives in `src/toyroom.js`.** It owns the room layout (walls, doors, furniture), the toy props, the toy track pieces, and the loop ride (the car follows a precomputed loop path on rails, see `startLoop` / `stepLoop`). `terrain.js` flattens the land to the room floor, `world.js` streams the room shell and track pieces, and `World.setStunts` turns loops & jumps on or off.
 - **Pro drift lives in `src/prodrift.js`.** It copies a few handling numbers from `Car.step` in `car.js` (they are listed at the top of the file). It test-drives ahead with the real `Car.step`, so it stays on the road when handling is tuned, but update those numbers there too so it stays sharp.
 
 ## Credits

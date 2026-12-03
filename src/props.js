@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { ROAD, TERRAIN, BIOMES } from './config.js';
 import { mulberry32, hashInts } from './noise.js';
+import { scatterToys } from './toyroom.js';
 
 const cleanName = (n) => (n || '').replace(/\.\d+$/, '');
 
@@ -231,6 +232,7 @@ export function scatterChunk(world, cx, cz) {
       const h = terrain.height(x, z);
       const d = terrain._d;
       if (d < dMin || d > dMax || h < wl + 1.5) continue;
+      if (terrain.rooms.near(x, z, 16 + radius)) continue;
       // flat enough?
       const s1 = Math.abs(terrain.height(x + radius, z) - h) + Math.abs(terrain.height(x, z + radius) - h);
       if (s1 > radius * 0.7) continue;
@@ -275,6 +277,7 @@ export function scatterChunk(world, cx, cz) {
       const h = terrain.height(x, z);
       const d = terrain._d;
       if (d < hw + 4.6 || h < wl + 0.9) continue;
+      if (terrain.rooms.near(x, z, 14)) continue; // nothing pokes through the walls of a toy room
       let blocked = false;
       for (const e of exclusions) if ((e.x - x) ** 2 + (e.z - z) ** 2 < e.r * e.r) blocked = true;
       if (blocked) continue;
@@ -309,6 +312,7 @@ export function scatterChunk(world, cx, cz) {
     const h = terrain.height(x, z);
     const d = terrain._d;
     if (d < hw + ROAD.shoulder + 0.6 || h < wl + 0.5) continue;
+    if (terrain.rooms.near(x, z, 3)) continue;
     terrain.biomeAt(x, z, bi);
     const biome = BIOMES[r3 < bi.w ? bi.b : bi.a];
     const flowerChance = biome.flowers * 0.32;
@@ -326,5 +330,12 @@ export function scatterChunk(world, cx, cz) {
     }
   }
 
-  return { geometry: batch.build(), colliders, breakables, windmills };
+  // giant toys on the floor of a toy room
+  const toys = scatterToys(world, cx, cz);
+  if (toys) {
+    colliders.push(...toys.colliders);
+    breakables.push(...toys.breakables);
+  }
+
+  return { geometry: batch.build(), extraGeometry: toys ? toys.geometry : null, colliders, breakables, windmills };
 }

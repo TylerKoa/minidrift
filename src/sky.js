@@ -122,6 +122,7 @@ export class Sky {
     this.night = 0;
     this.t = 0;
     this.w = { overcast: 0, fog: 0, flash: 0 };
+    this.indoor = 0; // 0 outside .. 1 inside a toy room (no fog wall, warm room light)
     this.envO = 0;
     this._keys = SKY_KEYS.map((k) => ({
       ...k,
@@ -143,6 +144,13 @@ export class Sky {
     this.w.overcast = w.overcast;
     this.w.fog = w.fog;
     this.w.flash = w.flash;
+    this._apply();
+  }
+
+  setIndoor(v) {
+    if (Math.abs(v - this.indoor) < 0.004 && !(v === 0 && this.indoor > 0)) return;
+    this.indoor = v;
+    for (const c of this.clouds) c.mesh.visible = v < 0.5;
     this._apply();
   }
 
@@ -187,6 +195,21 @@ export class Sky {
     this.scene.fog.near = lerp(a.fogNear, b.fogNear, f) * lerp(1, 0.05, fogW);
     this.scene.fog.far = lerp(a.fogFar, b.fogFar, f) * lerp(1, 0.16, fogW);
     this.scene.environmentIntensity = lerp(a.envI, b.envI, f) * (1 - 0.2 * o);
+
+    // inside a toy room: the far wall should stay visible, and at night the room lights are on
+    const ind = this.indoor;
+    if (ind > 0) {
+      const fog = this.scene.fog;
+      _c.copy(_roomC).multiplyScalar(1 - 0.6 * this.night);
+      fog.color.lerp(_c, ind);
+      fog.near = lerp(fog.near, 320, ind);
+      fog.far = lerp(fog.far, 2600, ind);
+      const lamp = ind * this.night;
+      this.hemi.color.lerp(_lampC, lamp * 0.8);
+      this.hemi.groundColor.lerp(_lampGroundC, lamp * 0.7);
+      this.hemi.intensity = lerp(this.hemi.intensity, Math.max(this.hemi.intensity, 1.45), ind);
+      this.scene.environmentIntensity = lerp(this.scene.environmentIntensity, Math.max(this.scene.environmentIntensity, 0.7), lamp);
+    }
 
     // refresh the environment map when the sky has changed enough
     if (this.envT < 0 || Math.abs(t - this.envT) > 0.004 || Math.abs(o - this.envO) > 0.04) {
@@ -260,3 +283,6 @@ const _u = new THREE.Vector3();
 const _t = new THREE.Vector3();
 const _c = new THREE.Color();
 const _flashC = new THREE.Color('#dfe8ff');
+const _roomC = new THREE.Color('#F4E6CF');
+const _lampC = new THREE.Color('#FFE2B0');
+const _lampGroundC = new THREE.Color('#B98A5A');

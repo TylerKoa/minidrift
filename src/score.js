@@ -88,6 +88,14 @@ export class DriftScore {
     }
     if (opts.breaks && opts.breaks.length) {
       for (const kind of opts.breaks) {
+        if (kind === 'block') {
+          // toy blocks are meant to be knocked over
+          const bonus = this.active ? 100 * this.mult : 40;
+          if (this.active) this.chain += bonus;
+          else this.total += bonus;
+          ev.push({ type: 'block', points: bonus });
+          continue;
+        }
         const loss = kind === 'tree' ? 150 : 75;
         if (this.active) this.chain = Math.max(0, this.chain - loss);
         else this.total = Math.max(0, this.total - loss);

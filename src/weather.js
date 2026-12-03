@@ -32,6 +32,14 @@ const AUTO_NOTES = {
   fog: 'fog settling in',
 };
 
+const _indoorT = {};
+function indoorTargets(T, ind) {
+  const o = _indoorT;
+  for (const key in T) o[key] = T[key] * (1 - ind);
+  o.grip = T.grip + (1 - T.grip) * ind;
+  return o;
+}
+
 // ---- particles ----------------------------------------------------------------------------
 
 const PRECIP_VERT = /* glsl */ `
@@ -147,6 +155,7 @@ export class Weather {
     this.flashSeq = [];
     this.thunder = []; // delays (s) until thunder sounds, consumed by main
     this.snapNext = true;
+    this.indoor = 0; // set by main: 0 outside .. 1 inside a toy room (no rain indoors)
   }
 
   setMode(mode, biomeKey) {
@@ -166,8 +175,9 @@ export class Weather {
     this.time += dt;
     const v = this.v;
 
+    const ind = this.indoor;
     if (this.mode === 'auto') {
-      this.autoTimer -= dt;
+      if (ind < 0.5) this.autoTimer -= dt;
       let next = null;
       if (biomeKey === 'snow' && this.type !== 'snow') next = 'snow';
       else if (biomeKey !== 'snow' && this.type === 'snow') next = 'clear';
@@ -182,8 +192,8 @@ export class Weather {
       }
     }
 
-    const T = TYPES[this.type] || TYPES.clear;
-    const k = this.snapNext ? 1e6 : 1;
+    const T = ind > 0.02 ? indoorTargets(TYPES[this.type] || TYPES.clear, ind) : TYPES[this.type] || TYPES.clear;
+    const k = (this.snapNext ? 1e6 : 1) * (1 + ind * 3);
     v.overcast = damp(v.overcast, T.overcast, 0.35 * k, dt);
     v.rain = damp(v.rain, T.rain, 0.45 * k, dt);
     v.snow = damp(v.snow, T.snow, 0.4 * k, dt);
@@ -197,7 +207,7 @@ export class Weather {
 
     // lightning (storms only)
     v.flash = 0;
-    if (this.type === 'storm' && v.overcast > 0.8) {
+    if (this.type === 'storm' && v.overcast > 0.8 && ind < 0.5) {
       this.bolt -= dt;
       if (this.bolt <= 0) {
         this.bolt = 6 + Math.random() * 11;

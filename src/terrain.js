@@ -3,9 +3,10 @@
 // mountains rise far to the sides, so the road always has a clean flat bed.
 
 import * as THREE from 'three';
-import { ROAD, TERRAIN, BIOMES, BIOME_LENGTH } from './config.js';
+import { ROAD, TERRAIN, BIOMES } from './config.js';
 import { makeSimplex, smoothstep, clamp, hashInts } from './noise.js';
 import { MeshBuilder } from './meshbuilder.js';
+import { ToyRooms, TOY_INDEX, BAND_SHIFT, bandAt, floorColor, doormatColor } from './toyroom.js';
 
 const toColors = (arr) => arr.map((c) => new THREE.Color(c));
 
@@ -31,11 +32,23 @@ export class Terrain {
     this._d = 0;
     this._tmp = new THREE.Color();
     this._tmp2 = new THREE.Color();
+    // toy rooms: the land flattens into a floor for each giant kid's room (see toyroom.js)
+    this.rooms = new ToyRooms(road, seed, (x, z) => this.hLowRaw(x, z));
+    this.stunts = true; // loops & jumps in the toy room
+    this._fw = 0;
   }
 
-  hLow(x, z) {
+  hLowRaw(x, z) {
     const n = this.n1;
     return 7 * n(x / 430, z / 430) + 3.2 * n(x / 175 + 31.7, z / 175 - 12.3);
+  }
+
+  // the smooth hills the road follows (flattened into a floor in and around a toy room)
+  hLow(x, z) {
+    const raw = this.hLowRaw(x, z);
+    const w = this.rooms.flat(z);
+    this._fw = w;
+    return w > 0 ? raw + (this.rooms.F - raw) * w : raw;
   }
 
   detail(x, z) {
@@ -56,13 +69,15 @@ export class Terrain {
   // Full terrain height. Leaves distance-to-road in this._d.
   height(x, z) {
     const low = this.hLow(x, z);
+    const keep = 1 - this._fw;
     const d = this.road.distance(x, z, TERRAIN.flatEnd + 2);
     this._d = d;
     let h = low;
-    const m = smoothstep(TERRAIN.flatStart, TERRAIN.flatEnd, d);
+    if (keep <= 0) return h;
+    const m = smoothstep(TERRAIN.flatStart, TERRAIN.flatEnd, d) * keep;
     if (m > 0) h += m * this.detail(x, z);
     const lat = this.road.lateralFar(x, z);
-    const mm = smoothstep(120, 330, lat);
+    const mm = smoothstep(120, 330, lat) * keep;
     if (mm > 0) h += mm * this.mountain(x, z);
     return h;
   }
@@ -76,7 +91,8 @@ export class Terrain {
       const along = (q.index - r.i) * ROAD.step;
       if (along < -2) break;
       if (along < 0 || along > r.len || Math.abs(q.lateral - r.lat) > r.hw) continue;
-      return (r.h * along) / r.len;
+      if (r.toy && !this.stunts) continue;
+      return r.pow ? r.h * Math.pow(along / r.len, r.pow) : (r.h * along) / r.len;
     }
     return 0;
   }
@@ -98,14 +114,27 @@ export class Terrain {
   }
 
   // Which biome(s) a point belongs to. Returns indices a, b and blend weight w toward b.
+  // Biomes follow each other along z with soft, wobbly borders. The toy room is the exception:
+  // it fills its band exactly (walls at both ends), and beside the house it's the lawn before it.
   biomeAt(x, z, out = {}) {
-    const t = (z + 180 * this.n5(x / 520, z / 520) + 300) / BIOME_LENGTH;
-    const i = Math.floor(t);
-    const f = t - i;
     const N = BIOMES.length;
-    out.a = ((i % N) + N) % N;
-    out.b = (((i + 1) % N) + N) % N;
-    out.w = smoothstep(0.8, 1.0, f);
+    const ex = bandAt(z + BAND_SHIFT, this._ex || (this._ex = {}));
+    if (ex.i === TOY_INDEX) {
+      out.a = out.b = this.rooms.near(x, z, 0) ? TOY_INDEX : (TOY_INDEX - 1 + N) % N;
+      out.w = 0;
+      return out;
+    }
+    const nb = bandAt(z + 180 * this.n5(x / 520, z / 520) + BAND_SHIFT, this._nb || (this._nb = {}));
+    let a = nb.i;
+    let b = (nb.i + 1) % N;
+    let w = smoothstep(0.8, 1.0, nb.f);
+    if (a === TOY_INDEX || b === TOY_INDEX) {
+      a = b = ex.i;
+      w = 0;
+    }
+    out.a = a;
+    out.b = b;
+    out.w = w;
     return out;
   }
 
@@ -116,6 +145,8 @@ export class Terrain {
 
   groundColor(x, z, h, d, ny, r, out) {
     const bi = this.biomeAt(x, z, this._bi2 || (this._bi2 = {}));
+    if (bi.a === TOY_INDEX) return floorColor(this.rooms.near(x, z, 0), x, z, r, out);
+    if (doormatColor(this.rooms, x, z, out)) return out;
     const A = BIOME_COLORS[bi.a];
     const B = BIOME_COLORS[bi.b];
     const nv = (this.n4(x / 28 + 100, z / 28) + 1) * 0.5;

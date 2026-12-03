@@ -184,6 +184,8 @@ export class Car {
     this.trickAngle = { x: 0, y: 0, z: 0 };
     this.mud = 0;
     this.padCool = 0;
+    this.loopRide = null; // toy loop ride state (toyroom.js)
+    this.pose = null; // { p, q } visual override while riding
     this.botCharge = 0; // bots fake a drift charge (for sparks)
     this.events = [];
   }
@@ -485,6 +487,8 @@ export class Car {
     this.tricks = 0;
     this.jumpAir = false;
     this.airTime = 0;
+    this.loopRide = null;
+    this.pose = null;
   }
 
   step(dt, inp, world) {
@@ -800,8 +804,19 @@ export class Car {
 
   updateVisual(dt, world, night) {
     const terrain = world.terrain;
+    if (this.pose) {
+      // scripted ride (toy loops): the world hands us a full orientation
+      this.root.position.copy(this.pose.p);
+      this.root.quaternion.copy(this.pose.q);
+      this.pitch = this.roll = 0;
+      this.tilt.rotation.set(0, 0, 0);
+      this.spin.rotation.set(0, 0, 0);
+      this.trickAngle.x = this.trickAngle.y = this.trickAngle.z = 0;
+      this._visualRest(dt, night);
+      return;
+    }
     this.root.position.set(this.x, this.y, this.z);
-    this.root.rotation.y = this.yaw;
+    this.root.rotation.set(0, this.yaw, 0);
 
     // terrain pitch / roll from four ground samples
     const s = Math.sin(this.yaw);
@@ -844,7 +859,10 @@ export class Car {
       if (Math.abs(ta.x) > 0.5 || Math.abs(ta.y) > 0.5 || Math.abs(ta.z) > 0.5) ta.x = ta.y = ta.z = 0;
     }
     this.spin.rotation.set(ta.x, ta.y, ta.z);
+    this._visualRest(dt, night);
+  }
 
+  _visualRest(dt, night) {
     // bouncy toy suspension
     const bo = this.spec.bounce ?? 1;
     const lp = spring(this.leanP, clamp(this.aLong * 0.0065 * bo, -0.07 * bo, 0.07 * bo), 140 / bo, 10 / bo, dt);

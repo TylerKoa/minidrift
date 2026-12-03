@@ -40,6 +40,26 @@ export const BIOMES = [
     props: { Tree_Round: 3, Tree_Pine: 1.4, Tree_Tall: 1.4, Bush: 2.2, Rock_A: 0.6, Rock_B: 0.6 },
   },
   {
+    // a giant kid's bedroom: the road drives in through the front door of a huge house and turns
+    // into an orange toy track (see toyroom.js). Shorter than the others; it has walls at both ends.
+    key: 'toyroom',
+    name: 'Toy Room',
+    season: 'indoors',
+    length: 820,
+    grass: ['#D9A46A', '#CE985E', '#E2B07A', '#C78F57'], // floorboards
+    rock: '#B07A48',
+    dirt: '#E8D2B0',
+    leaves: ['#E0413F', '#F2B33D', '#3F6FD6', '#59C135'],
+    pine: ['#59C135'],
+    petal: ['#FFFFFF'],
+    density: 0,
+    flowers: 0,
+    house: 0,
+    windmill: 0,
+    fence: 0,
+    props: {},
+  },
+  {
     key: 'sakura',
     name: 'Sakura Hills',
     season: 'spring',

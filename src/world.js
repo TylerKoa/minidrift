@@ -10,6 +10,10 @@ import { MeshBuilder } from './meshbuilder.js';
 import { Shapes } from './shapes.js';
 import { Batcher, propMatrix, scatterChunk, biomeColorFn } from './props.js';
 import { mulberry32, hashInts, clamp } from './noise.js';
+import {
+  trackSegment, trackSeam, chevrons, rampGeometry, loopGeometry, boosterGeometry, tireGeometry, buildShell,
+  startLoop, stepLoop, endLoop,
+} from './toyroom.js';
 
 const CELL = 8;
 
@@ -112,8 +116,116 @@ export class World {
     this.water.receiveShadow = true;
     scene.add(this.water);
 
+    // toy rooms (see toyroom.js): orange track, loops, jumps, boosters and the room itself
+    this.rooms = this.terrain.rooms;
+    this.stunts = true;
+    this.toyMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.5, metalness: 0, side: THREE.DoubleSide });
+    this.shellMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
+    this.glowMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+    this.tireGeo = tireGeometry();
+    this.spinners = [];
+    this.shells = new Map();
+
     this._q = {};
     this.time = 0;
+  }
+
+  // ---- toy room ----------------------------------------------------------------------------
+
+  // loops & jumps (and their boosters) on or off; the road rebuilds around the car
+  setStunts(on) {
+    on = !!on;
+    if (on === this.stunts) return;
+    this.stunts = on;
+    this.terrain.stunts = on;
+    for (const [c, rc] of this.roadChunks) {
+      this._removeColliders(rc.owner);
+      for (const cone of rc.cones) this.cones.splice(this.cones.indexOf(cone), 1);
+      for (const screw of rc.screws || []) this.screws.splice(this.screws.indexOf(screw), 1);
+      for (const sp of rc.spinners || []) this.spinners.splice(this.spinners.indexOf(sp), 1);
+      this._disposeGroup(rc.group);
+      this.roadChunks.delete(c);
+    }
+  }
+
+  // 0 outdoors .. 1 inside a toy room
+  indoor(x, z) {
+    return this.rooms.indoor(x, z);
+  }
+
+  // tire boosters and loop entries. Returns 'boost', 'loop' or null.
+  toyTriggers(car) {
+    if (!this.stunts || car.loopRide) return null;
+    const road = this.road;
+    const q = car.q;
+    const fi = q.index;
+    if (fi === undefined || q.dist > ROAD.halfWidth + 0.6) return null;
+    const along = car.vx * Math.sin(q.heading) + car.vz * Math.cos(q.heading);
+    if (along < 2) return null;
+    for (const b of road.toyBoosters || []) {
+      if (fi < b.i || fi > b.i + 1.8 || car.padCool > 0) continue;
+      const want = 27;
+      const sp = car.speed;
+      if (sp < 0.5) {
+        car.vx = Math.sin(q.heading) * want;
+        car.vz = Math.cos(q.heading) * want;
+      } else if (sp < want) {
+        car.vx *= want / sp;
+        car.vz *= want / sp;
+      }
+      car.fireBoost('pad', 1.2);
+      car.padCool = 0.9;
+      return 'boost';
+    }
+    for (const lp of road.toyLoops || []) {
+      if (fi < lp.i || fi > lp.i + 1.4) continue;
+      if (car.y > lp.path.pos[0].y + 1.2) continue; // flew over it
+      startLoop(car, lp, q.lateral);
+      return 'loop';
+    }
+    return null;
+  }
+
+  // ride a loop for one step; true when the car is back on the track
+  rideLoop(car, dt) {
+    return stepLoop(car, this.road, dt);
+  }
+
+  cancelLoop(car) {
+    if (car.loopRide) endLoop(car, this.road);
+  }
+
+  _buildShell(k) {
+    const room = this.rooms.get(k);
+    const res = buildShell(room, this.road);
+    const group = new THREE.Group();
+    const walls = new THREE.Mesh(res.geoA, this.shellMat);
+    const stuff = new THREE.Mesh(res.geoB, this.shellMat);
+    stuff.castShadow = true;
+    stuff.receiveShadow = true;
+    const glow = new THREE.Mesh(res.geoG, this.glowMat);
+    group.add(walls, stuff, glow);
+    this.scene.add(group);
+    const owner = [];
+    for (const c of res.colliders) this._addCollider(c, owner);
+    return { group, owner };
+  }
+
+  _updateShells(z) {
+    const rooms = this.rooms;
+    if (!rooms.enabled) return;
+    const dist = (k) => {
+      const [a, b] = rooms.span(k);
+      return z < a ? a - z : z > b ? z - b : 0;
+    };
+    const k = rooms.idx(z);
+    if (dist(k) < 1300 && !this.shells.has(k)) this.shells.set(k, this._buildShell(k));
+    for (const [kk, sh] of this.shells) {
+      if (dist(kk) < 1700) continue;
+      this._removeColliders(sh.owner);
+      this._disposeGroup(sh.group);
+      this.shells.delete(kk);
+    }
   }
 
   // ---- colliders ------------------------------------------------------------------------
@@ -385,6 +497,8 @@ export class World {
     const lift = ROAD.lift;
     const asphalt = new MeshBuilder((i1 - i0) * 4);
     const lines = new MeshBuilder((i1 - i0) * 6);
+    const rails = new MeshBuilder(16); // toy track side rails
+    const rooms = this.rooms;
     const asph = new THREE.Color('#4C5061');
     const asph2 = new THREE.Color('#474B5B');
     const lineC = new THREE.Color('#F6F0E2');
@@ -398,6 +512,12 @@ export class World {
     };
     for (let i = i0; i < i1; i++) {
       const j = i + 1;
+      if (rooms.trackAt((road.z[i] + road.z[j]) / 2)) {
+        // inside a toy room the road is an orange toy track with blue joints
+        trackSegment(asphalt, rails, P, i, j, lift);
+        if (i % 8 === 0) trackSeam(lines, road, terrain, i, lift + 0.006);
+        continue;
+      }
       terrain.biomeAt(road.x[i], road.z[i], bi);
       const shade = (hashInts(i, 7, this.seed) % 100) / 100 < 0.5 ? asph : asph2;
       // asphalt (two lanes)
@@ -424,9 +544,63 @@ export class World {
       if (Math.floor(i / 2) % 2 === 0) lines.quad(P(i, 0.08, ly), P(i, -0.08, ly), P(j, 0.08, ly), P(j, -0.08, ly), lineC);
     }
     const group = new THREE.Group();
+    const owner = [];
+    if (rails.n) {
+      const rm = new THREE.Mesh(rails.build(), this.toyMat);
+      rm.castShadow = true;
+      rm.receiveShadow = true;
+      group.add(rm);
+    }
 
-    // jump ramps: striped wedges
-    const ramps = road.ramps.filter((r) => r.i >= i0 && r.i < i1);
+    // toy room stunts: loops, tire boosters and orange kickers
+    const spinners = [];
+    if (this.stunts) {
+      for (const lp of road.toyLoops || []) {
+        if (lp.i < i0 || lp.i >= i1) continue;
+        const lm2 = new THREE.Mesh(loopGeometry(lp), this.toyMat);
+        lm2.castShadow = true;
+        lm2.receiveShadow = true;
+        group.add(lm2);
+        const b = lp.base;
+        for (const sd of [1, -1]) {
+          const o = sd * (hw + 0.75);
+          const cx = b.x + Math.cos(b.h) * o;
+          const cz = b.z - Math.sin(b.h) * o;
+          const fx = Math.sin(b.h) * (lp.D / 2 + 2);
+          const fz = Math.cos(b.h) * (lp.D / 2 + 2);
+          this._addCollider({ x: cx - fx, z: cz - fz, bx: cx + fx, bz: cz + fz, r: 0.5 }, owner);
+        }
+      }
+      for (const bst of road.toyBoosters || []) {
+        if (bst.i < i0 || bst.i >= i1) continue;
+        const res = boosterGeometry(road, terrain, bst);
+        const hm = new THREE.Mesh(res.geometry, this.toyMat);
+        hm.castShadow = true;
+        hm.receiveShadow = true;
+        group.add(hm);
+        for (const t of res.tires) {
+          const tm = new THREE.Mesh(this.tireGeo, this.mat);
+          tm.position.set(t.x, t.y, t.z);
+          tm.castShadow = true;
+          group.add(tm);
+          const sp = { mesh: tm, speed: 14 * t.dir };
+          spinners.push(sp);
+          this.spinners.push(sp);
+        }
+        for (const c of res.colliders) this._addCollider(c, owner);
+        chevrons(lines, road, terrain, bst.i - 1.5, 3, lift + 0.008);
+      }
+    }
+
+    // jump ramps: striped wedges (toy rooms: orange kickers)
+    const ramps = road.ramps.filter((r) => r.i >= i0 && r.i < i1 && !r.toy);
+    for (const r of road.ramps) {
+      if (!r.toy || !this.stunts || r.i < i0 || r.i >= i1) continue;
+      const km = new THREE.Mesh(rampGeometry(road, terrain, r), this.toyMat);
+      km.castShadow = true;
+      km.receiveShadow = true;
+      group.add(km);
+    }
     if (ramps.length) {
       const rs = new Shapes(200);
       const cA = new THREE.Color('#F2C14E');
@@ -468,7 +642,6 @@ export class World {
 
     // signs + fences (static props)
     const batch = new Batcher(this.lib);
-    const owner = [];
     const rng = mulberry32(hashInts(ci, 991, this.seed));
     for (const s of road.signs) {
       if (s.i < i0 || s.i >= i1) continue;
@@ -606,12 +779,12 @@ export class World {
     }
 
     this.scene.add(group);
-    return { group, owner, cones, screws };
+    return { group, owner, cones, screws, spinners };
   }
 
   _disposeGroup(group) {
     group.traverse((o) => {
-      if (o.isMesh && o.geometry !== this.coneGeo && o.geometry !== this.bladeGeo && o.geometry !== this.screwGeo && o.geometry !== this.screwGlowGeo) o.geometry.dispose();
+      if (o.isMesh && o.geometry !== this.coneGeo && o.geometry !== this.bladeGeo && o.geometry !== this.screwGeo && o.geometry !== this.screwGlowGeo && o.geometry !== this.tireGeo) o.geometry.dispose();
       if (o.isInstancedMesh) o.dispose();
     });
     group.removeFromParent();
@@ -630,8 +803,9 @@ export class World {
   _buildPropChunk(cx, cz) {
     const res = scatterChunk(this, cx, cz);
     const group = new THREE.Group();
-    if (res.geometry) {
-      const mesh = new THREE.Mesh(res.geometry, this.mat);
+    for (const geo of [res.geometry, res.extraGeometry]) {
+      if (!geo) continue;
+      const mesh = new THREE.Mesh(geo, this.mat);
       mesh.castShadow = true;
       mesh.receiveShadow = true;
       group.add(mesh);
@@ -639,7 +813,7 @@ export class World {
     const owner = [];
     for (const c of res.colliders) this._addCollider(c, owner);
     for (const b of res.breakables || []) {
-      const mesh = new THREE.Mesh(this.lib.geometry(b.name, b.colorFn), this.mat);
+      const mesh = new THREE.Mesh(b.geometry || this.lib.geometry(b.name, b.colorFn), this.mat);
       mesh.position.set(b.x, b.y, b.z);
       mesh.rotation.y = b.yaw;
       mesh.scale.setScalar(b.scale);
@@ -686,6 +860,9 @@ export class World {
     }
     for (const ch of this.propChunks.values()) this._disposeGroup(ch.group);
     for (const rc of this.roadChunks.values()) this._disposeGroup(rc.group);
+    for (const sh of this.shells.values()) this._disposeGroup(sh.group);
+    this.shells.clear();
+    this.spinners.length = 0;
     this.terrainChunks.clear();
     this.propChunks.clear();
     this.roadChunks.clear();
@@ -700,7 +877,8 @@ export class World {
     this.screwGeo.dispose();
     this.screwGlowGeo.dispose();
     this.screwGlowTex.dispose();
-    for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat, this.screwMat, this.screwGlowMat]) m.dispose();
+    this.tireGeo.dispose();
+    for (const m of [this.mat, this.roadMat, this.lineMat, this.waterMat, this.screwMat, this.screwGlowMat, this.toyMat, this.shellMat, this.glowMat]) m.dispose();
   }
 
   // Stream everything around (x, z). budget = how many chunk builds this frame.
@@ -770,10 +948,13 @@ export class World {
         this._removeColliders(rc.owner);
         for (const cone of rc.cones) this.cones.splice(this.cones.indexOf(cone), 1);
         for (const screw of rc.screws || []) this.screws.splice(this.screws.indexOf(screw), 1);
+        for (const sp of rc.spinners || []) this.spinners.splice(this.spinners.indexOf(sp), 1);
         this._disposeGroup(rc.group);
         this.roadChunks.delete(c);
       }
     }
+    this._updateShells(z);
+    for (const sp of this.spinners) sp.mesh.rotation.y += sp.speed * dt;
 
     // water follows the car
     this.water.position.x = Math.round(x / 50) * 50;

@@ -227,6 +227,7 @@ export class UI {
     const seg = (id, fn) =>
       $(id).querySelectorAll('button').forEach((b) => b.addEventListener('click', () => fn(b.dataset.v)));
     seg('#seg-cycle', (v) => h.onCycle(v === 'on'));
+    seg('#seg-stunts', (v) => h.onStunts(v === 'on'));
     seg('#seg-cam', (v) => h.onCamera(v));
     seg('#seg-tilt', (v) => h.onTilt(+v));
     $('#vol-music').addEventListener('input', (e) => h.onMusicVol(+e.target.value));
@@ -297,6 +298,7 @@ export class UI {
     mark('[data-glows] .swatch', draft.glow);
     mark('[data-smokes] button', draft.smoke);
     mark('#seg-cycle button', s.autoCycle ? 'on' : 'off');
+    mark('#seg-stunts button', s.stunts === false ? 'off' : 'on');
     mark('#seg-cam button', s.camera);
     mark('#seg-tilt button', s.tilt);
     mark('#mode-tabs button', s.mode);
