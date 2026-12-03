@@ -41,7 +41,7 @@ A tiny, chill low-poly drifting game that runs in your browser. Cruise an endles
 
 ## Controls
 
-WASD or the arrow keys drive. Space drifts (in a race, a long drift charges a turbo that fires when you straighten out, and tapping space off a ramp does a trick). T turns on cruise (endless only). C changes the camera. M toggles the radio. R puts you back on the road. Esc opens the menu.
+WASD or the arrow keys drive. Space drifts (in a race, a long drift charges a turbo that fires when you straighten out, and tapping space off a ramp does a trick). T turns on cruise (endless only). P turns on pro drift (endless only): the car slides the road flat out by itself and stays on the asphalt, and steering while it is on moves it to that side of the road. C changes the camera. M toggles the radio. R puts you back on the road. Esc opens the menu.
 
 ## Editing this repo
 
@@ -51,6 +51,7 @@ WASD or the arrow keys drive. Space drifts (in a race, a long drift charges a tu
 - If the game fails before the title screen it reloads itself clean once, then shows a card with a reload button. `window.mdBoot` (in `index.html`) is that loader. `main.js` calls `mdBoot.ready()` when the title screen is up and `mdBoot.fail(err)` if the start fails. Keep both calls.
 - Bump the version text in `index.html` (`#loading-version`) and `GAME_VERSION` in `src/main.js` together.
 - To test, serve the folder over HTTP (any static server) and open it. Opening `index.html` as a file does not work.
+- **Pro drift lives in `src/prodrift.js`.** It copies a few handling numbers from `Car.step` in `car.js` (they are listed at the top of the file). It test-drives ahead with the real `Car.step`, so it stays on the road when handling is tuned, but update those numbers there too so it stays sharp.
 
 ## Credits
 

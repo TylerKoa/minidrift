@@ -24,11 +24,12 @@ import { UI } from './ui.js';
 import { unlockId, unlockCost, isUnlocked, selectedUnlockIds, draftUnlockIds, draftUnlockCost } from './unlocks.js';
 import { Weather } from './weather.js';
 import { MiniMap } from './minimap.js';
+import { ProDrift } from './prodrift.js';
 import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.8.5';
+const GAME_VERSION = 'v1.8.6';
 // The loader in index.html stamps every file with one build id (never add ?v= tags to imports).
 // BUILD is that id, read off this file's own address, and goes on the models so they match the code.
 const mdBoot = window.mdBoot || null;
@@ -1558,30 +1559,11 @@ function autopilot(maxSpeed) {
   return { throttle, brake, steer, handbrake: false };
 }
 
-const _pt2 = {};
-function proAutopilot() {
-  const road = world.road;
-  const q = car.q;
-  const fi = q.index ?? road.indexAtZ(car.z);
-  const look = 9 + car.speed * 0.85;
-  const p = road.pointAt(fi + look / ROAD.step, _pt);
-  const ahead = road.pointAt(fi + (look + 24) / ROAD.step, _pt2);
-  const turn = wrapAngle(ahead.h - p.h);
-  const lane = -1.35;
-  const tx = p.x + Math.cos(p.h) * lane;
-  const tz = p.z - Math.sin(p.h) * lane;
-  const want = Math.atan2(tx - car.x, tz - car.z);
-  const err = wrapAngle(want - car.yaw);
-  const k = road.curvatureAhead(fi, 42 + car.speed * 1.8);
-  const vTarget = Math.min(34, Math.max(15, Math.sqrt(18 / Math.max(k, 1e-4))));
-  const wantDrift = car.speed > 11 && (k > 0.024 || Math.abs(err) > 0.2 || Math.abs(turn) > 0.22);
-  let steer = clamp(err * 3.1 + turn * 1.7, -1, 1);
-  if (car.drifting) steer = clamp(err * 2.7 + Math.sign(turn || err) * 0.55, -1, 1);
-  const offLine = Math.abs(q.lat || 0) > 3.1;
-  const throttle = car.speed < vTarget ? 1 : 0;
-  const brake = car.speed > vTarget + 2.2 || offLine ? clamp((car.speed - vTarget) * 0.35, 0.25, 1) : 0;
-  const handbrake = wantDrift && !car.drifting && Math.floor(performance.now() / 130) % 2 === 0;
-  return { throttle: brake ? 0 : throttle, brake, steer, handbrake };
+// pro drift: slides the road flat out on a racing line and stays on the asphalt (see prodrift.js)
+const proDriver = new ProDrift();
+let frameDt = 1 / 60;
+function proAutopilot(nudge) {
+  return proDriver.drive(car, world, frameDt, nudge);
 }
 
 // ---- camera -------------------------------------------------------------------------------
@@ -1896,7 +1878,10 @@ function handleActions() {
       if (race) ui.note('no pro drift in a race!');
       else {
         proCruise = !proCruise;
-        if (proCruise) cruise = false;
+        if (proCruise) {
+          cruise = false;
+          proDriver.reset();
+        }
         ui.note(proCruise ? 'pro drift on' : 'pro drift off');
       }
     }
@@ -1953,11 +1938,12 @@ function driveInput() {
     return me.driver.drive(1 / 30, { racers: race.racers, self: me, traffic: world.traffic });
   }
   if (proCruise) {
-    const ap = proAutopilot();
+    // the player's steering moves the car to that side of its line (it still stays on the road)
+    const ap = proAutopilot(raw.steer);
     return {
       throttle: raw.brake ? 0 : ap.throttle,
       brake: raw.brake ? raw.brake : ap.brake,
-      steer: clamp(ap.steer + raw.steer * 0.3, -1, 1),
+      steer: ap.steer,
       handbrake: ap.handbrake || raw.handbrake,
     };
   }
@@ -2020,6 +2006,7 @@ function loop(now) {
   last = now;
   if (!(dt > 0)) dt = 1 / 60;
   dt = Math.min(dt, 0.1);
+  frameDt = dt;
   online.pump(); // keep the line to the room alive, even while a track is loading
   if (quickplay.active && state === 'play' && !race) quickplay.tick(dt, car.packState());
   updateCruiseCars(dt);
