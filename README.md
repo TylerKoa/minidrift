@@ -6,7 +6,7 @@ A tiny, chill low-poly drifting game that runs in your browser. Cruise an endles
 
 ### Garage
 
-- Four rides: the **Pocket Coupe** (the all-rounder), the **Kaiju GT** (a long-hood bruiser with four round tail lights, fastest flat out), the **Trail Buddy** (a boxy 4x4 that shrugs off grass and mud) and the **Mini Pickup** (a lifted toy truck, floaty and bouncy)
+- Five rides: the **Pocket Coupe** (the all-rounder), the **Kaiju GT** (a long-hood bruiser with four round tail lights, fastest flat out), the **Trail Buddy** (a boxy 4x4 that shrugs off grass and mud), the **Mini Pickup** (a lifted toy truck, floaty and bouncy) and the **Pocket F1** (a chubby toy formula car with a helmeted driver and fat rear tires: grippy, low, hates grass)
 - Bolt-on mods for the cars: a widebody kit, a spoiler or an over-the-top XL wing, and an XL exhaust that throws bigger flames
 - Underglow (rainbow or a solid color) and drift smoke styles: cloud, rainbow, flame, sakura petals, sparkles, hearts
 - Mods are for looks; each car drives a little differently. Your build is saved, rivals turn up in random builds, and online everyone sees everyone's car

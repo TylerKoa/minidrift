@@ -28,7 +28,7 @@ import { clamp, damp, dampAngle, wrapAngle } from './noise.js';
 
 const STEP = 1 / 120;
 const DAY_LENGTH = 720; // seconds for a full day when the day cycle is on
-const GAME_VERSION = 'v1.8.4';
+const GAME_VERSION = 'v1.8.5';
 // The loader in index.html stamps every file with one build id (never add ?v= tags to imports).
 // BUILD is that id, read off this file's own address, and goes on the models so they match the code.
 const mdBoot = window.mdBoot || null;

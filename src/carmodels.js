@@ -156,6 +156,60 @@ class Parts {
     this.box(mat, hw * 2, thick, len, xc, y, z, th, 0, 0);
   }
 
+  // any geometry, scaled then rotated then moved into place
+  geo(mat, g, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
+    g.applyMatrix4(_m.compose(_p.set(x, y, z), _q.setFromEuler(_e.set(rx, ry, rz)), _s2.set(sx, sy, sz)));
+    this.add(mat, g);
+  }
+
+  // a ball (or an egg: sx / sy / sz stretch it)
+  ball(mat, r, x, y, z, sx = 1, sy = 1, sz = 1, ws = 10, hs = 7) {
+    this.geo(mat, new THREE.SphereGeometry(r, ws, hs), x, y, z, sx, sy, sz);
+  }
+
+  // a rounded tube skinned through cross-sections, front to back. Each station is
+  // { z, w (half width), y0 (bottom), y1 (top), p (2 = oval, bigger = squarer) }.
+  // sides = 12 gives a flat facet on top, bottom and both flanks. xc moves it sideways.
+  loft(mat, stations, sides = 12, xc = 0) {
+    const rings = stations.map((st) => {
+      const cy = (st.y0 + st.y1) / 2;
+      const h = (st.y1 - st.y0) / 2;
+      const e = 2 / (st.p || 2.5);
+      const ring = [];
+      for (let k = 0; k < sides; k++) {
+        const a = ((k + 0.5) / sides) * Math.PI * 2;
+        const c = Math.cos(a);
+        const sn = Math.sin(a);
+        ring.push([xc + st.w * Math.sign(c) * Math.abs(c) ** e, cy + h * Math.sign(sn) * Math.abs(sn) ** e, st.z]);
+      }
+      return ring;
+    });
+    const pos = [];
+    const tri = (a, b, c) => pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    for (let i = 0; i < rings.length - 1; i++) {
+      for (let k = 0; k < sides; k++) {
+        const k2 = (k + 1) % sides;
+        const A = rings[i][k], B = rings[i][k2], C = rings[i + 1][k2], D = rings[i + 1][k];
+        tri(A, D, B);
+        tri(B, D, C);
+      }
+    }
+    // flat end caps
+    const first = rings[0];
+    const last = rings[rings.length - 1];
+    const mid = (ring) => [ring.reduce((t, v) => t + v[0], 0) / sides, ring.reduce((t, v) => t + v[1], 0) / sides, ring[0][2]];
+    const c0 = mid(first);
+    const c1 = mid(last);
+    for (let k = 0; k < sides; k++) {
+      const k2 = (k + 1) % sides;
+      tri(c0, first[k], first[k2]);
+      tri(c1, last[k2], last[k]);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    this.add(mat, g);
+  }
+
   group(materials, name) {
     const g = new THREE.Group();
     g.name = name;
@@ -193,6 +247,10 @@ const clampUnit = (v) => Math.max(-1, Math.min(1, v));
 
 const WHEEL_R = 0.26;
 const WHEEL_Y = 0.272;
+
+// A colour the Blender coupe doesn't carry: cream, for stripes, end plates and the helmet.
+// Shared and never disposed (each Car clones the materials it uses).
+const WHITE = new THREE.MeshStandardMaterial({ name: 'White', color: '#F7EFE0', roughness: 0.62, metalness: 0 });
 
 function coupeAnchors() {
   return {
@@ -316,56 +374,106 @@ function buildTrail(P) {
 }
 
 
-// A tiny open-wheel F1 car: low nose, wide front wing, sidepods, halo, airbox and rear wing.
+// The Pocket F1: a chubby toy formula car. Round bullet nose with a cream stripe, an open cockpit
+// with a big helmet poking out, round sidepods, an airbox, and fat rear tires under a chunky
+// two-plane wing. No face on the nose (Tyler asked for it gone). Looks only: the wheelbase
+// (2 * wz) is what the handling reads, so it stays.
 function buildF1(P) {
   const wz = 0.62;
-  const r = 0.3;
-  // floor and diffuser
-  P.box('Trim', 0.86, 0.05, 1.9, 0, 0.17, -0.02);
-  P.box('Trim', 0.72, 0.08, 0.24, 0, 0.22, -0.98, -0.18);
-  for (const x of [-0.24, -0.08, 0.08, 0.24]) P.box('Trim', 0.02, 0.12, 0.2, x, 0.24, -0.99, -0.18);
-  // nose cone down to the front wing
-  P.extrude('Paint', [[1.08, 0.22], [1.02, 0.34], [0.62, 0.43], [0.24, 0.5], [0.08, 0.42], [0.12, 0.24], [0.72, 0.2]], 0.16, 0.015);
-  P.box('Trim', 1.28, 0.045, 0.2, 0, 0.16, 1.04, 0.08);
-  P.box('Paint', 1.12, 0.03, 0.12, 0, 0.23, 0.98, 0.22);
-  P.box2('Trim', 0.03, 0.16, 0.24, 0.64, 0.22, 1.02, 0.08);
-  // monocoque and cockpit
-  P.extrude('Paint', [[0.28, 0.24], [0.24, 0.52], [-0.05, 0.62], [-0.42, 0.58], [-0.58, 0.34], [-0.3, 0.22]], 0.3, 0.025);
-  P.box('Trim', 0.34, 0.05, 0.42, 0, 0.6, -0.08);
-  P.cyl('Glass', 0.11, 0.05, 0, 0.63, -0.05, 'y', 10); // helmet-ish cockpit top
-  // halo: front post plus side bars
-  P.cyl('Trim', 0.025, 0.34, 0, 0.66, 0.13, 'z', 6, 0.025, 0.55);
-  P.cyl2('Trim', 0.022, 0.42, 0.2, 0.7, -0.06, 'z', 6);
-  P.cyl('Trim', 0.022, 0.4, 0, 0.72, -0.26, 'x', 6);
-  // sidepods and cooling inlets
-  P.box2('Paint', 0.24, 0.24, 0.72, 0.38, 0.36, -0.18, 0, 0.06, 0);
-  P.box2('Trim', 0.03, 0.13, 0.3, 0.505, 0.4, 0.08);
-  P.box2('Trim', 0.2, 0.03, 0.5, 0.42, 0.24, -0.28, 0, 0.12, 0); // floor edge wing
-  // engine cover, shark fin and airbox
-  P.extrude('Paint', [[-0.18, 0.55], [-0.3, 0.82], [-0.58, 0.86], [-0.82, 0.62], [-0.86, 0.42], [-0.45, 0.4]], 0.13, 0.015);
-  P.box('Trim', 0.16, 0.1, 0.05, 0, 0.86, -0.42);
-  P.box('Paint', 0.025, 0.3, 0.42, 0, 0.72, -0.62, -0.08);
-  P.cyl('Chrome', 0.035, 0.08, 0, 0.55, -0.88, 'z', 8); // exhaust
-  // rear wing
-  P.box2('Trim', 0.03, 0.34, 0.08, 0.2, 0.68, -0.9, -0.12);
-  P.box('Paint', 0.98, 0.035, 0.2, 0, 0.88, -0.94, 0.18);
-  P.box('Paint', 0.9, 0.025, 0.12, 0, 0.97, -1.0, 0.34);
-  P.box2('Trim', 0.025, 0.22, 0.26, 0.49, 0.9, -0.96, 0.18);
-  P.box('TailLight', 0.07, 0.05, 0.02, 0, 0.62, -1.02);
-  // suspension arms to the exposed wheels
-  for (const z of [wz, -wz]) {
-    P.cyl2('Trim', 0.016, 0.34, 0.42, 0.34, z + 0.08, 'x', 5);
-    P.cyl2('Trim', 0.016, 0.34, 0.42, 0.27, z - 0.08, 'x', 5);
+  const fs = 1.08; // front wheels: a touch bigger than the coupe's
+  const rs = 1.3; // rear wheels: big and fat
+
+  // fuselage: one rounded tube from the nose tip to the tail
+  const body = [
+    { z: 1.1, w: 0.085, y0: 0.305, y1: 0.425, p: 2.2 },
+    { z: 1.075, w: 0.15, y0: 0.25, y1: 0.48, p: 2.4 },
+    { z: 1.01, w: 0.2, y0: 0.21, y1: 0.52, p: 2.6 },
+    { z: 0.8, w: 0.225, y0: 0.185, y1: 0.545, p: 2.8 },
+    { z: 0.45, w: 0.245, y0: 0.175, y1: 0.575, p: 2.6 },
+    { z: 0.18, w: 0.28, y0: 0.17, y1: 0.63, p: 2.6 },
+    { z: -0.2, w: 0.3, y0: 0.17, y1: 0.655, p: 2.6 },
+    { z: -0.5, w: 0.285, y0: 0.175, y1: 0.66, p: 2.5 },
+    { z: -0.8, w: 0.225, y0: 0.2, y1: 0.58, p: 2.4 },
+    { z: -1.0, w: 0.155, y0: 0.25, y1: 0.46, p: 2.4 },
+  ];
+  P.loft('Paint', body);
+  // cream racing stripe over the nose, sitting just proud of the paint
+  P.loft('White', body.slice(1, 6).map((st) => ({ z: st.z, w: st.w * 0.3, y0: st.y1 - 0.05, y1: st.y1 + 0.007, p: 2 })), 8);
+
+  // floor: a plank down the middle, wider between the wheels, and a little diffuser
+  P.box('Trim', 0.46, 0.035, 1.86, 0, 0.152, -0.03);
+  P.box('Trim', 1.02, 0.035, 0.54, 0, 0.152, 0.02);
+  P.box('Trim', 0.5, 0.07, 0.16, 0, 0.215, -0.97, -0.3);
+
+  // front wing: a chunky plank with cream end plates and two little flaps
+  P.box('Paint', 1.34, 0.05, 0.22, 0, 0.14, 1.0, 0.05);
+  P.box2('Paint', 0.38, 0.03, 0.1, 0.45, 0.2, 0.96, 0.32);
+  P.box2('White', 0.045, 0.16, 0.27, 0.675, 0.195, 1.0);
+  P.box2('Trim', 0.03, 0.07, 0.1, 0.08, 0.185, 1.0);
+
+  // cockpit: dark tub, a small screen, and the driver's helmet with a visor and a paint stripe
+  P.geo('Trim', new THREE.CylinderGeometry(0.19, 0.19, 0.03, 12), 0, 0.648, -0.04, 1, 1, 1.25);
+  P.box('Glass', 0.27, 0.085, 0.014, 0, 0.682, 0.215, -0.55);
+  const hy = 0.755;
+  const hz = -0.04;
+  const egg = [1, 0.96, 1.06];
+  P.ball('White', 0.16, 0, hy, hz, ...egg, 12, 8);
+  P.geo('Glass', new THREE.SphereGeometry(0.166, 8, 3, Math.PI / 2 - 1.05, 2.1, 1.1, 0.52), 0, hy, hz, ...egg);
+  P.geo('Paint', new THREE.SphereGeometry(0.1655, 2, 5, Math.PI / 2 - 0.2, 0.4, 0.02, 1.0), 0, hy, hz, ...egg);
+  P.geo('Paint', new THREE.SphereGeometry(0.1655, 2, 6, Math.PI * 1.5 - 0.2, 0.4, 0.02, 1.9), 0, hy, hz, ...egg);
+
+  // airbox behind the driver, tapering into a spine along the engine cover
+  P.loft('Paint', [
+    { z: -0.25, w: 0.095, y0: 0.62, y1: 0.94, p: 2.4 },
+    { z: -0.35, w: 0.11, y0: 0.62, y1: 0.965, p: 2.4 },
+    { z: -0.62, w: 0.075, y0: 0.6, y1: 0.83, p: 2.4 },
+    { z: -0.88, w: 0.03, y0: 0.53, y1: 0.65, p: 2.2 },
+  ], 10);
+  P.geo('Trim', new THREE.CylinderGeometry(0.058, 0.058, 0.02, 10).rotateX(Math.PI / 2), 0, 0.82, -0.243, 1, 1.3, 1);
+
+  // sidepods: round pods between the wheels, a dark intake up front, a cream number roundel
+  for (const sx of [1, -1]) {
+    P.loft('Paint', [
+      { z: 0.3, w: 0.085, y0: 0.2, y1: 0.41, p: 2.6 },
+      { z: 0.24, w: 0.115, y0: 0.178, y1: 0.46, p: 2.6 },
+      { z: -0.04, w: 0.12, y0: 0.175, y1: 0.47, p: 2.6 },
+      { z: -0.25, w: 0.085, y0: 0.18, y1: 0.41, p: 2.4 },
+    ], 12, sx * 0.4);
+    P.geo('Trim', new THREE.CylinderGeometry(0.06, 0.06, 0.016, 10).rotateX(Math.PI / 2), sx * 0.4, 0.305, 0.303, 1, 1.25, 1);
+    P.geo('White', new THREE.CylinderGeometry(0.08, 0.08, 0.014, 12).rotateZ(Math.PI / 2), sx * 0.5145, 0.325, 0.09);
   }
-  P.box2('Paint', 0.08, 0.04, 0.05, 0.34, 0.58, 0.16); // mirrors
+
+  // mirrors: cream pods on little stalks, like ears
+  P.cyl2('Trim', 0.011, 0.1, 0.285, 0.652, 0.16, 'x', 5, 0.011, 0, 0, 0.75);
+  P.box2('White', 0.085, 0.052, 0.045, 0.335, 0.694, 0.16);
+
+  // rear wing: two planes between cream end plates with a paint band, on a pair of struts
+  P.box2('Trim', 0.03, 0.42, 0.075, 0.09, 0.68, -0.92, -0.16);
+  P.box('Paint', 0.92, 0.045, 0.22, 0, 0.87, -0.95, 0.16);
+  P.box('Paint', 0.92, 0.032, 0.13, 0, 0.955, -1.035, 0.4);
+  P.box2('White', 0.042, 0.28, 0.35, 0.475, 0.865, -0.955);
+  P.box2('Paint', 0.048, 0.055, 0.352, 0.475, 0.95, -0.955);
+
+  // tail: round rain light over a single chrome pipe
+  P.cyl('TailLight', 0.04, 0.03, 0, 0.41, -1.005, 'z', 10);
+  P.cyl('Chrome', 0.04, 0.1, 0, 0.31, -1.02, 'z', 8);
+  P.cyl('Trim', 0.03, 0.012, 0, 0.31, -1.071, 'z', 8);
+
+  // wishbones out to the open wheels
+  P.cyl2('Trim', 0.016, 0.26, 0.32, 0.36, wz + 0.09, 'x', 5);
+  P.cyl2('Trim', 0.016, 0.26, 0.32, 0.275, wz - 0.09, 'x', 5);
+  P.cyl2('Trim', 0.018, 0.2, 0.3, 0.42, -wz + 0.1, 'x', 5);
+  P.cyl2('Trim', 0.018, 0.2, 0.3, 0.3, -wz - 0.1, 'x', 5);
+
   return {
     side: 0.52,
-    wheels: { fz: wz, rz: -wz, fx: 0.56, rx: 0.57, s: r / WHEEL_R, w: 1.35 },
+    // s / w: front wheel radius and width scale. rs / rw: the rears, where they differ
+    wheels: { fz: wz, rz: -wz, fx: 0.56, rx: 0.53, s: fs, w: 1.25, rs, rw: 1.6 },
     deck: { z: -0.9, y: 0.82, w: 0.42 },
-    pipes: [{ x: 0, y: 0.55, z: -0.94 }],
+    pipes: [{ x: 0, y: 0.31, z: -1.08 }],
     sill: 0.2,
-    nose: { z: 1.08, y: 0.18, w: 0.62 },
-    tail: { z: -1.02, y: 0.24, w: 0.44 },
+    nose: { z: 1.09, y: 0.18, w: 0.62 },
+    tail: { z: -1.03, y: 0.24, w: 0.44 },
   };
 }
 
@@ -479,6 +587,7 @@ export function buildCarModel(template, lookIn) {
       if (!materials[name]) materials[name] = m;
     }
   });
+  if (!materials.White) materials.White = WHITE;
   const root = new THREE.Group();
   root.name = 'Car';
   const P = new Parts();
@@ -507,14 +616,16 @@ export function buildCarModel(template, lookIn) {
   }
   // wheels: the coupe's, moved and scaled to suit
   const W = A.wheels;
-  for (const [name, from, sx, z, x] of [
-    ['Wheel_FL', 'Wheel_FL', 1, W.fz, W.fx], ['Wheel_FR', 'Wheel_FR', -1, W.fz, W.fx],
-    ['Wheel_RL', 'Wheel_RL', 1, W.rz, W.rx], ['Wheel_RR', 'Wheel_RR', -1, W.rz, W.rx],
+  const rs = W.rs ?? W.s; // rear wheels can be a different size from the fronts
+  const rw = W.rw ?? W.w;
+  for (const [name, sx, z, x, s, wd] of [
+    ['Wheel_FL', 1, W.fz, W.fx, W.s, W.w], ['Wheel_FR', -1, W.fz, W.fx, W.s, W.w],
+    ['Wheel_RL', 1, W.rz, W.rx, rs, rw], ['Wheel_RR', -1, W.rz, W.rx, rs, rw],
   ]) {
-    const w = worldClone(from);
+    const w = worldClone(name);
     w.name = name;
-    w.position.set(sx * (x + track + (W.w * width - 1) * 0.06), WHEEL_Y * W.s, z);
-    w.scale.multiply(_s2.set(W.w * width, W.s, W.s));
+    w.position.set(sx * (x + track + (wd * width - 1) * 0.06), WHEEL_Y * s, z);
+    w.scale.multiply(_s2.set(wd * width, s, s));
     root.add(w);
   }
   root.updateMatrixWorld(true);
